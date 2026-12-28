@@ -70,6 +70,9 @@ type URLFilenamePair = tuple[str, str]
 # the longest wait before a retry, in seconds; the waits double from 1
 _MAX_RETRY_DELAY = 60
 
+# retries of a catalogue or version lookup: fewer than for a file, because without a connection every lookup waits
+_LOOKUP_RETRIES = 2
+
 # how far a cached point's requested location may differ from the request, in degrees: NCSS writes 3 decimals
 _POINT_TOLERANCE = 0.0005
 _STATION_PATTERN = re.compile(r'GridPointRequestedAt\[(\d+(?:\.\d+)?)([NS])_(\d+(?:\.\d+)?)([EW])\]')
@@ -486,9 +489,9 @@ def inventory_changes(*, timeout: float = 60) -> list[InventoryChange]:
     """Compare the variables BARRA2 serves now with the list this version of barra2-dl was built with.
 
     One small request is made to the THREDDS catalogue for each domain and frequency in BARRA2_FREQS, and for each
-    domain's fixed fields. It only reports: the installed list (BARRA2_VARS) doesn't change, and an added variable can
-    be downloaded once a barra2-dl release lists it. Nothing else in the library calls this. Only names are
-    compared, not units or descriptions.
+    domain's fixed fields, and tried up to three times. It only reports: the installed list (BARRA2_VARS) doesn't
+    change, and an added variable can be downloaded once a barra2-dl release lists it. Nothing else in the library calls
+    this. Only names are compared, not units or descriptions.
 
     Args:
         timeout (float): Seconds to wait for the server on each request. Default 60.
@@ -518,8 +521,9 @@ def resolve_variable_versions(
     """Look up the dataset version that 'latest' resolves to for each variable, for recording in the output.
 
     THREDDS serves only 'latest', but each file's attributes name the version it holds (variable_version, e.g.
-    'v20240516'). One small OPeNDAP attribute request is made per variable; a variable that can't be resolved is
-    recorded as 'latest' and logged. Versions differ between variables, so the result is a dict.
+    'v20240516'). One small OPeNDAP attribute request is made per variable, and tried up to three times after a
+    timeout, connection error or server error; a variable that can't be resolved is recorded as 'latest' and logged.
+    Versions differ between variables, so the result is a dict.
 
     Args:
         barra2_vars (list): Variables as given to point_data_urlfilenames; aliases (ua10m) are resolved to server names.
@@ -843,10 +847,9 @@ def _server_variables(domain: str, freq: str, session: requests.Session, timeout
     """Return the variables in the THREDDS catalogue of one domain and frequency ('fx' for the fixed fields)."""
     folder = BARRA2_URL.split('/{var}/', 1)[0].replace('/ncss/grid/', '/catalog/')
     url = folder.format(domain=domain, model=BARRA2_DOMAINS[domain], freq=freq) + '/catalog.xml'
-    try:
-        response = session.get(url, timeout=timeout)
-    except requests.RequestException as error:
-        raise InventoryCheckError(f'Could not reach the BARRA2 catalogue of {domain} {freq}: {error}') from error
+    response, _, _ = _get(url, session=session, timeout=timeout, retries=_LOOKUP_RETRIES)
+    if isinstance(response, requests.RequestException):
+        raise InventoryCheckError(f'Could not reach the BARRA2 catalogue of {domain} {freq}: {response}') from response
     if response.status_code != 200:
         raise InventoryCheckError(
             f'Could not read the BARRA2 catalogue of {domain} {freq}. Status code: {response.status_code}'
@@ -864,10 +867,9 @@ def _lookup_version(var: str, domain: str, freq: str, fixed: bool, session: requ
     template = _BARRA2_URL_FX if fixed else BARRA2_URL
     url = template.split('?', 1)[0].replace('/ncss/grid/', '/dodsC/')
     url = url.format(domain=domain, model=BARRA2_DOMAINS[domain], freq=freq, var=var, year=2020, month=1) + '.das'
-    try:
-        response = session.get(url, timeout=timeout)
-    except requests.RequestException as error:
-        logger.warning(f'Could not resolve the version of <{var}>: {error}')
+    response, _, _ = _get(url, session=session, timeout=timeout, retries=_LOOKUP_RETRIES)
+    if isinstance(response, requests.RequestException):
+        logger.warning(f'Could not resolve the version of <{var}>: {response}')
         return 'latest'
     found = re.search(r'variable_version "([^"]+)"', response.text) if response.status_code == 200 else None
     if found is None:
@@ -953,6 +955,43 @@ def _collect(results: Iterable[FileResult], total: int, progress: ProgressCallba
     return collected
 
 
+def _get(
+    url: str,
+    *,
+    session: requests.Session,
+    timeout: float,
+    retries: int,
+    cancel: threading.Event | None = None,
+) -> tuple[requests.Response | requests.RequestException, int, bool]:
+    """Request the url, retrying a timeout, connection error, server error (5xx) or empty response.
+
+    The waits are 1, 2, 4... seconds, at most _MAX_RETRY_DELAY. Any other status (404 included) is not retried. Setting
+    cancel ends the wait and stops the retries.
+
+    Returns:
+        tuple[requests.Response | requests.RequestException, int, bool]: The last response, or the error of a request
+        that got none; the attempts made; and whether cancel stopped a retry.
+    """
+    attempt = 0
+    while True:
+        attempt += 1
+        reply: requests.Response | requests.RequestException
+        try:
+            reply = session.get(url, timeout=timeout)
+        except requests.RequestException as error:
+            reply = error
+            retry = True
+        else:
+            retry = reply.status_code >= 500 or (reply.status_code == 200 and not reply.content)
+        if not retry or attempt > retries:
+            return reply, attempt, False
+        delay = min(2 ** (attempt - 1), _MAX_RETRY_DELAY)
+        if cancel is None:
+            time.sleep(delay)
+        elif cancel.wait(delay):
+            return reply, attempt, True
+
+
 def _download_file(
     url: str,
     file_name: str,
@@ -965,10 +1004,9 @@ def _download_file(
 ) -> FileResult:
     """Download the file from the url and save it as folder_path/filename.
 
-    An existing file is skipped. A timeout, connection error, server error (5xx) or empty response is retried after
-    1, 2, 4... seconds, at most _MAX_RETRY_DELAY; any other status (404 included) is not retried. The final
-    failure is logged as an error and returned in the result, never raised. The response is written to <file_name>.part
-    and renamed, so the final name only ever holds a complete response.
+    An existing file is skipped. A failed request is retried as _get describes. The final failure is logged as an
+    error and returned in the result, never raised. The response is written to <file_name>.part and renamed, so the
+    final name only ever holds a complete response.
 
     Args:
         url (str): The URL of the file to be downloaded.
@@ -999,37 +1037,25 @@ def _download_file(
         logger.info(f'<{file_name}> already exists in the folder <{folder_path}>. File not downloaded.')
         return FileResult(file_name, 'skipped')
 
+    reply, attempts, cancelled = _get(url, session=session, timeout=timeout, retries=retries, cancel=cancel)
     status_code: int | None = None
-    error = ''
-    attempt = 0
-    while True:
-        if cancel is not None and cancel.is_set():
-            return FileResult(file_name, 'cancelled', status_code, attempt)
-        attempt += 1
-        try:
-            response = session.get(url, timeout=timeout)
-        except requests.RequestException as exception:
-            status_code, error, retry = None, f'{type(exception).__name__}: {exception}', True
-        else:
-            status_code = response.status_code
-            if status_code == 200 and response.content:
-                # the final name only ever holds a complete response: write beside it, then rename
-                part_file = folder / f'{file_name}.part'
-                part_file.write_bytes(response.content)
-                part_file.replace(folder_file)
-                logger.info(f'<{file_name}> downloaded to <{folder_path}>')
-                return FileResult(file_name, 'downloaded', status_code, attempt)
-            error = 'The response was empty.' if status_code == 200 else f'Status code: {status_code}'
-            retry = status_code == 200 or status_code >= 500
-        if not retry or attempt > retries:
-            break
-        delay = min(2 ** (attempt - 1), _MAX_RETRY_DELAY)
-        if cancel is None:
-            time.sleep(delay)
-        else:
-            cancel.wait(delay)
+    if isinstance(reply, requests.RequestException):
+        error = f'{type(reply).__name__}: {reply}'
+    else:
+        status_code = reply.status_code
+        if status_code == 200 and reply.content:
+            # the final name only ever holds a complete response: write beside it, then rename
+            part_file = folder / f'{file_name}.part'
+            part_file.write_bytes(reply.content)
+            part_file.replace(folder_file)
+            logger.info(f'<{file_name}> downloaded to <{folder_path}>')
+            return FileResult(file_name, 'downloaded', status_code, attempts)
+        error = 'The response was empty.' if status_code == 200 else f'Status code: {status_code}'
+    if cancelled:
+        logger.info(f'<{file_name}> Cancelled before a retry. {error}')
+        return FileResult(file_name, 'cancelled', status_code, attempts, error)
     logger.error(f'<{file_name}> Failed to download. {error}')
-    return FileResult(file_name, 'failed', status_code, attempt, error)
+    return FileResult(file_name, 'failed', status_code, attempts, error)
 
 
 def _check_cache(urlfilenames: list[URLFilenamePair], folder_path: str | Path) -> None:
