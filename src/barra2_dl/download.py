@@ -70,6 +70,9 @@ type URLFilenamePair = tuple[str, str]
 # the longest wait before a retry, in seconds; the waits double from 1
 _MAX_RETRY_DELAY = 60
 
+# retries of a catalogue or version lookup: fewer than for a file, because without a connection every lookup waits
+_LOOKUP_RETRIES = 2
+
 # how far a cached point's requested location may differ from the request, in degrees: NCSS writes 3 decimals
 _POINT_TOLERANCE = 0.0005
 _STATION_PATTERN = re.compile(r'GridPointRequestedAt\[(\d+(?:\.\d+)?)([NS])_(\d+(?:\.\d+)?)([EW])\]')
@@ -486,9 +489,9 @@ def inventory_changes(*, timeout: float = 60) -> list[InventoryChange]:
     """Compare the variables BARRA2 serves now with the list this version of barra2-dl was built with.
 
     One small request is made to the THREDDS catalogue for each domain and frequency in BARRA2_FREQS, and for each
-    domain's fixed fields. It only reports: the installed list (BARRA2_VARS) doesn't change, and an added variable can
-    be downloaded once a barra2-dl release lists it. Nothing else in the library calls this. Only names are
-    compared, not units or descriptions.
+    domain's fixed fields, and tried up to three times. It only reports: the installed list (BARRA2_VARS) doesn't
+    change, and an added variable can be downloaded once a barra2-dl release lists it. Nothing else in the library calls
+    this. Only names are compared, not units or descriptions.
 
     Args:
         timeout (float): Seconds to wait for the server on each request. Default 60.
@@ -518,8 +521,9 @@ def resolve_variable_versions(
     """Look up the dataset version that 'latest' resolves to for each variable, for recording in the output.
 
     THREDDS serves only 'latest', but each file's attributes name the version it holds (variable_version, e.g.
-    'v20240516'). One small OPeNDAP attribute request is made per variable; a variable that can't be resolved is
-    recorded as 'latest' and logged. Versions differ between variables, so the result is a dict.
+    'v20240516'). One small OPeNDAP attribute request is made per variable, and tried up to three times after a
+    timeout, connection error or server error; a variable that can't be resolved is recorded as 'latest' and logged.
+    Versions differ between variables, so the result is a dict.
 
     Args:
         barra2_vars (list): Variables as given to point_data_urlfilenames; aliases (ua10m) are resolved to server names.
@@ -843,10 +847,9 @@ def _server_variables(domain: str, freq: str, session: requests.Session, timeout
     """Return the variables in the THREDDS catalogue of one domain and frequency ('fx' for the fixed fields)."""
     folder = BARRA2_URL.split('/{var}/', 1)[0].replace('/ncss/grid/', '/catalog/')
     url = folder.format(domain=domain, model=BARRA2_DOMAINS[domain], freq=freq) + '/catalog.xml'
-    try:
-        response = session.get(url, timeout=timeout)
-    except requests.RequestException as error:
-        raise InventoryCheckError(f'Could not reach the BARRA2 catalogue of {domain} {freq}: {error}') from error
+    response, _, _ = _get(url, session=session, timeout=timeout, retries=_LOOKUP_RETRIES)
+    if isinstance(response, requests.RequestException):
+        raise InventoryCheckError(f'Could not reach the BARRA2 catalogue of {domain} {freq}: {response}') from response
     if response.status_code != 200:
         raise InventoryCheckError(
             f'Could not read the BARRA2 catalogue of {domain} {freq}. Status code: {response.status_code}'
@@ -864,10 +867,9 @@ def _lookup_version(var: str, domain: str, freq: str, fixed: bool, session: requ
     template = _BARRA2_URL_FX if fixed else BARRA2_URL
     url = template.split('?', 1)[0].replace('/ncss/grid/', '/dodsC/')
     url = url.format(domain=domain, model=BARRA2_DOMAINS[domain], freq=freq, var=var, year=2020, month=1) + '.das'
-    try:
-        response = session.get(url, timeout=timeout)
-    except requests.RequestException as error:
-        logger.warning(f'Could not resolve the version of <{var}>: {error}')
+    response, _, _ = _get(url, session=session, timeout=timeout, retries=_LOOKUP_RETRIES)
+    if isinstance(response, requests.RequestException):
+        logger.warning(f'Could not resolve the version of <{var}>: {response}')
         return 'latest'
     found = re.search(r'variable_version "([^"]+)"', response.text) if response.status_code == 200 else None
     if found is None:

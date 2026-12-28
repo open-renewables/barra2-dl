@@ -1112,6 +1112,24 @@ def test_inventory_changes_raises_when_the_server_list_cannot_be_read(
         barra2_dl.download.inventory_changes()
 
 
+@pytest.mark.parametrize(
+    'bad_reply',
+    [requests.ConnectionError('aborted'), requests.Timeout('slow'), _FakeResponse(503, b'busy')],
+    ids=['connection-error', 'timeout', '5xx'],
+)
+def test_inventory_changes_retries_a_transient_failure(
+    bad_reply: _FakeResponse | Exception, monkeypatch: pytest.MonkeyPatch, sleeps: list[float]
+) -> None:
+    """One failed request to a catalogue doesn't fail the check."""
+    catalogues = [
+        _FakeResponse(200, ''.join(map(CATALOGUE_LINK.format, names)).encode()) for names in BARRA2_VARS.values()
+    ]
+    _script_get(monkeypatch, [bad_reply, *catalogues])
+
+    assert barra2_dl.download.inventory_changes() == []
+    assert sleeps == [1]
+
+
 @live_network
 def test_inventory_matches_server() -> None:
     """The checked-in inventory lists the same variables as the THREDDS catalogue. The scheduled workflow runs this."""
@@ -1168,6 +1186,34 @@ def test_resolve_variable_versions_falls_back_to_latest(failure: str, monkeypatc
     monkeypatch.setattr(requests.Session, 'get', staticmethod(_get))
 
     assert barra2_dl.download.resolve_variable_versions(['ua50m']) == {'ua50m': 'latest', 'orog': 'latest'}
+
+
+@pytest.mark.parametrize(
+    'bad_reply',
+    [requests.ConnectionError('aborted'), requests.Timeout('slow'), _FakeResponse(503, b'busy')],
+    ids=['connection-error', 'timeout', '5xx'],
+)
+def test_resolve_variable_versions_retries_a_transient_failure(
+    bad_reply: _FakeResponse | Exception, monkeypatch: pytest.MonkeyPatch, sleeps: list[float]
+) -> None:
+    """One failed lookup is asked again, so the real version is recorded rather than latest."""
+    _script_get(monkeypatch, [bad_reply, _FakeResponse(200, _das_text('v20231001').encode())])
+
+    result = barra2_dl.download.resolve_variable_versions(['ua50m'])
+
+    assert result == {'ua50m': 'v20231001', 'orog': 'v20231001'}
+    assert sleeps == [1]
+
+
+def test_resolve_variable_versions_gives_up_after_two_retries(
+    monkeypatch: pytest.MonkeyPatch, sleeps: list[float]
+) -> None:
+    """With the server unreachable each variable is tried three times, then recorded as latest."""
+    requested = _script_get(monkeypatch, [requests.ConnectionError('offline')])
+
+    assert barra2_dl.download.resolve_variable_versions(['ua50m']) == {'ua50m': 'latest', 'orog': 'latest'}
+    assert len(requested) == 6
+    assert sorted(sleeps) == [1, 1, 2, 2]
 
 
 def test_resolve_variable_versions_without_variables_is_empty(fake_get: list[str]) -> None:
