@@ -57,6 +57,9 @@ _STANDARD_NAMES = {
     'pr': 'precipitation_flux',
     'rsds': 'surface_downwelling_shortwave_flux_in_air',
     'wsgsmax': 'wind_speed_of_gust',
+    'sfcWindmax': 'wind_speed',
+    'zmla': 'atmosphere_boundary_layer_thickness',
+    'hfss': 'surface_upward_sensible_heat_flux',
 }
 _AIR_TEMPERATURE_AT_HEIGHT = re.compile(r'ta\d+m')
 _TIME_UNITS = 'seconds since 1970-01-01 00:00:00'
@@ -195,8 +198,9 @@ def to_dataset(
     merge_netcdf_to_dataset, which gives the same layout.
 
     Wind components, speed and direction go on a height dimension; other variables keep their BARRA2 names and units.
-    Timestamps are kept exactly as served. Variables averaged over the time step (cell methods 'time: mean', such as pr
-    and rsds, stamped mid-step) go on their own time_mean coordinate with time_bnds; the rest use time.
+    Timestamps are kept exactly as served. Variables that cover the time step, such as the means pr and rsds and the
+    maximum wsgsmax, are stamped mid-step and go on their own time_mean coordinate with time_bnds; the rest use time.
+    A Dataset of only one kind has only that coordinate.
 
     Args:
         df (DataFrame): From merge_csvs_to_df, optionally after convert_wind_components and convert_units.
@@ -541,20 +545,22 @@ def _build_dataset(
     domain, freq = domain_freq
     versions = _with_aliases(versions or {})
     stacked, plain = _group_by_height(list(series))
-    mean_names = [name for name in plain if _is_mean(domain, freq, name)]
-    series_names = [name for name in series if name not in mean_names]
+    period_names = [name for name in plain if _is_mid_step(series[name].index, domain, freq)]
+    series_names = [name for name in series if name not in period_names]
 
     times = _union_times([series[name].index for name in series_names])
-    ds = xr.Dataset(coords={'time': times})
-    ds['time'].attrs = {'standard_name': 'time', 'long_name': 'time as served, UTC'}
+    ds = xr.Dataset()
+    if series_names:
+        ds = ds.assign_coords(time=times)
+        ds['time'].attrs = {'standard_name': 'time', 'long_name': 'time as served, UTC'}
     if stacked:
         ds = _add_height_variables(ds, series, units, stacked, versions)
     for name in plain:
-        if name not in mean_names:
+        if name not in period_names:
             attrs = _variable_attrs(domain, freq, name, units[name], versions)
             ds[name] = ('time', series[name].reindex(times).to_numpy(), attrs)
-    if mean_names:
-        ds = _add_mean_variables(ds, series, units, mean_names, domain_freq, versions)
+    if period_names:
+        ds = _add_period_variables(ds, series, units, period_names, domain_freq, versions)
 
     ds = ds.assign_coords(
         lat=node[0], lon=node[1], requested_lat=float(requested.lat), requested_lon=float(requested.lon)
@@ -621,22 +627,22 @@ def _group_by_height(names: list[str]) -> tuple[dict[str, dict[int, str]], list[
     return stacked, plain
 
 
-def _add_mean_variables(
+def _add_period_variables(
     ds: xr.Dataset,
     series: dict[str, pd.Series],
     units: dict[str, str],
-    mean_names: list[str],
+    period_names: list[str],
     domain_freq: tuple[str, str],
     versions: dict[str, str],
 ) -> xr.Dataset:
-    """Add the time_mean coordinate, its bounds (one step wide, centred on the stamp) and the mean variables."""
+    """Add the time_mean coordinate, its bounds (one step wide, centred on the stamp) and the period variables."""
     domain, freq = domain_freq
     half_step = BARRA2_FREQS[domain][freq] / 2
-    mean_times = _union_times([series[name].index for name in mean_names])
+    mean_times = _union_times([series[name].index for name in period_names])
     ds = ds.assign_coords(time_mean=('time_mean', mean_times))
-    ds['time_mean'].attrs = {'standard_name': 'time', 'bounds': 'time_bnds', 'long_name': 'middle of the mean period'}
+    ds['time_mean'].attrs = {'standard_name': 'time', 'bounds': 'time_bnds', 'long_name': 'middle of the period'}
     ds['time_bnds'] = (('time_mean', 'bnds'), np.column_stack([mean_times - half_step, mean_times + half_step]))
-    for name in mean_names:
+    for name in period_names:
         attrs = _variable_attrs(domain, freq, name, units[name], versions)
         ds[name] = ('time_mean', series[name].reindex(mean_times).to_numpy(), attrs)
     return ds
@@ -1030,23 +1036,25 @@ def _area_dataset(
     versions = _with_aliases(versions or {})
     _derive_wind_grids(grids, units)
     stacked, plain = _group_by_height(list(grids))
-    mean_names = [name for name in plain if _is_mean(domain, freq, name)]
-    series_names = [name for name in grids if name not in mean_names]
+    period_names = [name for name in plain if _is_mid_step(grids[name].get_index('time'), domain, freq)]
+    series_names = [name for name in grids if name not in period_names]
 
     template = next(iter(grids.values()))
     times = _union_times([grids[name].get_index('time') for name in series_names])
-    ds = xr.Dataset(coords={'time': times, 'lat': template['lat'].to_numpy(), 'lon': template['lon'].to_numpy()})
-    ds['time'].attrs = {'standard_name': 'time', 'long_name': 'time as served, UTC'}
+    ds = xr.Dataset(coords={'lat': template['lat'].to_numpy(), 'lon': template['lon'].to_numpy()})
+    if series_names:
+        ds = ds.assign_coords(time=times)
+        ds['time'].attrs = {'standard_name': 'time', 'long_name': 'time as served, UTC'}
     ds['lat'].attrs = {'units': 'degrees_north', 'standard_name': 'latitude'}
     ds['lon'].attrs = {'units': 'degrees_east', 'standard_name': 'longitude'}
     if stacked:
         ds = _add_height_grids(ds, grids, units, stacked, versions)
     for name in plain:
-        if name not in mean_names:
+        if name not in period_names:
             attrs = _variable_attrs(domain, freq, name, units[name], versions)
             ds[name] = grids[name].reindex(time=times).transpose('time', 'lat', 'lon').assign_attrs(attrs)
-    if mean_names:
-        ds = _add_mean_grids(ds, grids, units, mean_names, domain_freq, versions)
+    if period_names:
+        ds = _add_period_grids(ds, grids, units, period_names, domain_freq, versions)
     if fixed is not None:
         ds['orog'] = fixed.assign_attrs({'units': 'm', 'standard_name': 'surface_altitude', 'barra2_name': 'orog'})
     _set_time_encoding(ds)
@@ -1081,22 +1089,22 @@ def _add_height_grids(
     return ds
 
 
-def _add_mean_grids(
+def _add_period_grids(
     ds: xr.Dataset,
     grids: dict[str, xr.DataArray],
     units: dict[str, str],
-    mean_names: list[str],
+    period_names: list[str],
     domain_freq: tuple[str, str],
     versions: dict[str, str],
 ) -> xr.Dataset:
-    """Add time_mean, its bounds and the mean variables as (time_mean, lat, lon)."""
+    """Add time_mean, its bounds and the period variables as (time_mean, lat, lon)."""
     domain, freq = domain_freq
     half_step = BARRA2_FREQS[domain][freq] / 2
-    mean_times = _union_times([grids[name].get_index('time') for name in mean_names])
+    mean_times = _union_times([grids[name].get_index('time') for name in period_names])
     ds = ds.assign_coords(time_mean=('time_mean', mean_times))
-    ds['time_mean'].attrs = {'standard_name': 'time', 'bounds': 'time_bnds', 'long_name': 'middle of the mean period'}
+    ds['time_mean'].attrs = {'standard_name': 'time', 'bounds': 'time_bnds', 'long_name': 'middle of the period'}
     ds['time_bnds'] = (('time_mean', 'bnds'), np.column_stack([mean_times - half_step, mean_times + half_step]))
-    for name in mean_names:
+    for name in period_names:
         attrs = _variable_attrs(domain, freq, name, units[name], versions)
         array = grids[name].reindex(time=mean_times).rename(time='time_mean')
         ds[name] = array.transpose('time_mean', 'lat', 'lon').assign_attrs(attrs)
@@ -1193,7 +1201,10 @@ def _csv_header(ds: xr.Dataset, frame_name: str) -> list[tuple[str, str]]:
         ('Distance to node', distance),
         ('Distance units', 'km'),
         ('Time zone', 'UTC'),
-        ('Time stamp', 'instantaneous at the stamp; time-mean variables (pr, rsds) are stamped mid-step'),
+        (
+            'Time stamp',
+            'instantaneous at the stamp; values over the step (pr, rsds, wsgsmax) are stamped mid-step',
+        ),
         ('Dataset versions', ds.attrs['barra2_version']),
         # a Dataset saved by 0.8.0 or before has the date in downloaded
         ('Merged', ds.attrs.get('merged', ds.attrs.get('downloaded'))),
@@ -1232,9 +1243,14 @@ def _unit(column: str) -> str:
     return match.group(1) if match else '1'
 
 
-def _is_mean(domain: str, freq: str, name: str) -> bool:
-    """Return True if the inventory lists the variable as a time mean."""
-    return 'time: mean' in BARRA2_VAR_INFO.get((domain, freq, name), {}).get('cell_methods', '')
+def _is_mid_step(times: pd.Index, domain: str, freq: str) -> bool:
+    """Return True if every time is half a step past a time step: BARRA2 stamps a value that covers the step so.
+
+    The stamps are used, not the inventory's cell methods, because the server leaves those blank for some means.
+    """
+    step = BARRA2_FREQS[domain][freq]
+    stamps = pd.DatetimeIndex(times).round('s')
+    return len(stamps) > 0 and bool(((stamps - stamps.normalize()) % step == step / 2).all())
 
 
 def _split_height(name: str) -> tuple[str | None, int]:

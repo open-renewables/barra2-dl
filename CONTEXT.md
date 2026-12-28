@@ -176,6 +176,7 @@ returns it as a dict. The csv route's merged file has none; its converted file h
 _Avoid_: Header row (that is the column names)
 
 **time_mean**:
-The time coordinate of variables averaged over the time step (cell methods `time: mean`, such as `pr`), stamped mid-period
-(:30 at `1hr`) and kept as served; `time_bnds` gives the period. Instantaneous variables use `time`.
+The time coordinate of variables that cover the time step: means (`pr`), maxima (`wsgsmax`) and minima (`tasmin`). They are
+stamped mid-period (:30 at `1hr`) and kept as served, and recognised by that stamp; `time_bnds` gives the period.
+Instantaneous variables use `time`.
 _Avoid_: Shifting or resampling the timestamps
