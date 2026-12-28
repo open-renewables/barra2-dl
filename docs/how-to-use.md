@@ -92,8 +92,14 @@ files a run would download and which are already cached, without any request.
 
 **Run summary.** `<name>_run_summary.json` is written beside the output for every outcome. It holds the inputs, the
 package and dataset versions, the result of every file (downloaded, skipped, failed or cancelled, with the status code and
-attempts), the missing months, the outputs, and for each node the requested and actual position, distance and `orog`
+attempts), the missing months, the months not published yet, the outputs, and for each node the requested and actual position, distance and `orog`
 (and, for `average4` and `nodes`, its number, which matches the `node<k>` file name, and its weight).
+
+**Dates BARRA2 doesn't have.** BARRA2 starts in January 1979 and runs to about 3 to 4 months ago. A run looks up the
+published months once per site, unless everything is already cached, and doesn't request the others. They are listed in
+`unpublished`, not in `missing`, so the status is still `ok`, and an end date in the future gives you everything there is.
+A netCDF output's filename keeps the dates you asked for, and a csv's has the dates it holds. If none of the months is published the site fails and says
+what the period is. `download.published_period(domain, freq)` returns the first and last day.
 
 **Retries, progress and cancel.** Each file is retried up to three times (after 1, 2 and 4 seconds) on a timeout,
 connection error, server error or empty response; a 404 is not retried. If the server is slow or your connection drops,
@@ -145,7 +151,7 @@ again to carry on. The exit code tells a calling program what happened:
 
 | Exit code | Meaning |
 |---|---|
-| 0 | Every site is complete |
+| 0 | Every site is complete, up to the newest month BARRA2 has published |
 | 1 | A site failed |
 | 2 | The command or the project is invalid; nothing was run |
 | 3 | No site failed, but some files are missing |

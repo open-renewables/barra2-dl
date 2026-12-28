@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import partial
 from importlib.metadata import version
 from multiprocessing.pool import ThreadPool
@@ -60,6 +60,7 @@ __all__ = [
     'nodes_data_urlfilenames',
     'point_data_urlfilenames',
     'preset_variables',
+    'published_period',
     'resolve_variable_versions',
 ]
 
@@ -138,7 +139,7 @@ class CacheMismatchError(ValueError):
 
 
 class InventoryCheckError(RuntimeError):
-    """The server's variable list could not be read, so it can't be compared with the installed one."""
+    """The server's catalogue, which lists its variables and their months, could not be read."""
 
 
 # endregion
@@ -511,6 +512,34 @@ def inventory_changes(*, timeout: float = 60) -> list[InventoryChange]:
     return changes
 
 
+def published_period(domain: str = 'AUS-11', freq: str = '1hr', *, timeout: float = 60) -> tuple[date, date]:
+    """Look up the period BARRA2 has published, from the first to the last day it has data for.
+
+    BARRA2 is extended about monthly and runs to a few months ago. One request is made to the THREDDS catalogue of uas,
+    the 10 m wind, and tried up to three times; the other variables are published with it.
+
+    Args:
+        domain (str): BARRA2 domain, a key of BARRA2_DOMAINS. Default 'AUS-11'.
+        freq (str): BARRA2 frequency available for the domain in BARRA2_FREQS. Default '1hr'.
+        timeout (float): Seconds to wait for the server on each request. Default 60.
+
+    Returns:
+        tuple[date, date]: The first day of the first month, and the last day of the last month.
+
+    Raises:
+        ValueError: If the domain and freq are not in BARRA2_FREQS.
+        InventoryCheckError: If the server can't be reached or the catalogue lists no months.
+    """
+    _check_domain_freq(domain, freq)
+    with _new_session() as session:
+        text = _catalogue(domain, freq, '/uas/latest', session, timeout)
+    months = sorted(re.findall(r'_(\d{4})(\d{2})-\d{6}\.nc"', text))
+    if not months:
+        raise InventoryCheckError(f'The BARRA2 catalogue of {domain} {freq} lists no months.')
+    (first_year, first_month), (year, month) = [(int(y), int(m)) for y, m in (months[0], months[-1])]
+    return date(first_year, first_month, 1), date(year, month, calendar.monthrange(year, month)[1])
+
+
 def resolve_variable_versions(
     barra2_vars: list,
     domain: str = 'AUS-11',
@@ -739,17 +768,17 @@ def _build_pairs(
 
     # each variable is saved in a separate url, and each BARRA2 file is saved by month
     for var in series_vars:
-        for date in _list_months(start_datetime, end_datetime, freq='MS'):
+        for month in _list_months(start_datetime, end_datetime, freq='MS'):
             # ask up to the month's last minute: means are stamped mid-step, so their last value is after the last step
-            time_end = date + timedelta(days=calendar.monthrange(date.year, date.month)[1]) - timedelta(minutes=1)
+            time_end = month + timedelta(days=calendar.monthrange(month.year, month.month)[1]) - timedelta(minutes=1)
             url = series_template.format(
                 domain=domain,
                 model=model,
                 freq=freq,
                 var=var,
-                year=date.year,
-                month=date.month,
-                time_start_str=date.isoformat() + 'Z',
+                year=month.year,
+                month=month.month,
+                time_start_str=month.isoformat() + 'Z',
                 time_end_str=time_end.isoformat() + 'Z',
                 fileout_type=fileout_type,
                 **location,
@@ -759,7 +788,7 @@ def _build_pairs(
                 (
                     url,
                     f'{prefix_part}{domain}_{freq}_{tag_part}{var}'
-                    f'_{date.strftime("%Y%m%d")}_{time_end.strftime("%Y%m%d")}.{fileout_ext}',
+                    f'_{month.strftime("%Y%m%d")}_{time_end.strftime("%Y%m%d")}.{fileout_ext}',
                 )
             )
 
@@ -844,10 +873,10 @@ def _thread_sessions() -> Iterator[Callable[[], requests.Session]]:
             each.close()
 
 
-def _server_variables(domain: str, freq: str, session: requests.Session, timeout: float = 60) -> set[str]:
-    """Return the variables in the THREDDS catalogue of one domain and frequency ('fx' for the fixed fields)."""
+def _catalogue(domain: str, freq: str, subfolder: str, session: requests.Session, timeout: float) -> str:
+    """Return the THREDDS catalogue of one domain and frequency, or of a subfolder of it such as '/uas/latest'."""
     folder = BARRA2_URL.split('/{var}/', 1)[0].replace('/ncss/grid/', '/catalog/')
-    url = folder.format(domain=domain, model=BARRA2_DOMAINS[domain], freq=freq) + '/catalog.xml'
+    url = folder.format(domain=domain, model=BARRA2_DOMAINS[domain], freq=freq) + f'{subfolder}/catalog.xml'
     response, _, _ = _get(url, session=session, timeout=timeout, retries=_LOOKUP_RETRIES)
     if isinstance(response, requests.RequestException):
         raise InventoryCheckError(f'Could not reach the BARRA2 catalogue of {domain} {freq}: {response}') from response
@@ -855,8 +884,13 @@ def _server_variables(domain: str, freq: str, session: requests.Session, timeout
         raise InventoryCheckError(
             f'Could not read the BARRA2 catalogue of {domain} {freq}. Status code: {response.status_code}'
         )
+    return response.text
+
+
+def _server_variables(domain: str, freq: str, session: requests.Session, timeout: float = 60) -> set[str]:
+    """Return the variables in the THREDDS catalogue of one domain and frequency ('fx' for the fixed fields)."""
     # the catalogue also lists licence and readme entries
-    titles = re.findall(r'xlink:title="([A-Za-z0-9]+)"', response.text)
+    titles = re.findall(r'xlink:title="([A-Za-z0-9]+)"', _catalogue(domain, freq, '', session, timeout))
     variables = set(titles) - {'Licence', 'Readme'}
     if not variables:
         raise InventoryCheckError(f'The BARRA2 catalogue of {domain} {freq} lists no variables.')

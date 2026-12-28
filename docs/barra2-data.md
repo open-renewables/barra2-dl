@@ -5,6 +5,7 @@ from its THREDDS server. This page says which parts of it barra2-dl downloads, w
 to cite it.
 
 The data starts in January 1979 and runs to about 3 to 4 months ago. It is extended monthly.
+`download.published_period()` looks up the first and last day, and a run skips the months that aren't published yet.
 
 ## What is supported
 

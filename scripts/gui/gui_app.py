@@ -875,6 +875,8 @@ def _render(name: str, data: dict[str, Any]) -> str:
         parts.append(f'<p style="color:{RED}">{data["error"]}</p>')
     if data['missing']:
         parts.append('<p style="color:#d97706">missing: ' + ', '.join(data['missing']) + '</p>')
+    if data['unpublished']:
+        parts.append('<p>not published by BARRA2: ' + ', '.join(data['unpublished']) + '</p>')
     parts.append('<p>Outputs: ' + ', '.join(data['outputs']) + '</p>')
     if data['files']:
         parts.append(pd.DataFrame(data['files'])[['name', 'status', 'status_code', 'attempts']].to_html(index=False))

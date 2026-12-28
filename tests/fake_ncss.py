@@ -9,6 +9,7 @@ the one fixture point's.
 import math
 import sys
 from collections.abc import Callable, Iterator
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from types import CodeType, FrameType
@@ -24,6 +25,7 @@ from barra2_dl.globals import BARRA2_GRID_SPACING
 
 DATA = Path(__file__).resolve().parent / 'data'
 VERSION = 'v20240516'
+PUBLISHED = (date(1979, 1, 1), date(2024, 12, 31))
 LOOKUP = {
     ('AUS-11', 'orog'): 'ncss_box_superset.nc',
     ('AUS-11', 'sftlf'): 'ncss_box_superset_sftlf.nc',
@@ -174,8 +176,9 @@ def make_get(fail: str = '') -> Callable[..., _Response]:
 
 
 def install(monkeypatch: pytest.MonkeyPatch, fail: str = '') -> None:
-    """Replace requests.Session.get with the fake server, and the variable-version lookup with a fixed answer."""
+    """Replace requests.Session.get with the fake server, and the version and period lookups with fixed answers."""
     monkeypatch.setattr(requests.Session, 'get', staticmethod(make_get(fail)))
+    monkeypatch.setattr(barra2_dl.project, 'published_period', lambda *_args, **_kwargs: PUBLISHED)
     monkeypatch.setattr(
         barra2_dl.project,
         'resolve_variable_versions',
