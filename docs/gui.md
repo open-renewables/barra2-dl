@@ -115,7 +115,7 @@ The line under the map reads "N files, M cached" for each valid site, and update
 - **Run all sites** runs every site, one after another. **Run selected site** runs only the current one.
 - A progress bar and a line below it show the site, the file and its status. Progress is also written under the cell
   that started the app.
-- **Cancel** stops after the file it is on. Files already downloaded stay in the cache.
+- **Cancel** stops retries and lets requests under way finish. Files already downloaded stay in the cache.
 - Every run first saves your settings and sites to `last_session.json`.
 
 A failing site does not stop the others; its summary says what went wrong.

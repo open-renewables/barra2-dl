@@ -1504,6 +1504,48 @@ def test_download_cancelled_before_the_start_makes_no_request(
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize(('status_code', 'status'), [(503, 'cancelled'), (200, 'downloaded')])
+def test_download_cancel_during_request(
+    status_code: int, status: str, monkeypatch: pytest.MonkeyPatch, sleeps: list[float], tmp_path: Path
+) -> None:
+    """A request already under way finishes, but a transient failure gets no retry."""
+    cancel = threading.Event()
+
+    def get(_url: str, **_kwargs: object) -> _FakeResponse:
+        cancel.set()
+        return _FakeResponse(status_code)
+
+    monkeypatch.setattr(requests.Session, 'get', staticmethod(get))
+
+    (result,) = barra2_dl.download.download_serial([('https://example.test/a', 'a.csv')], tmp_path, cancel=cancel)
+
+    assert (result.status, result.status_code, result.attempts) == (status, status_code, 1)
+    assert sleeps == []
+
+
+@pytest.mark.parametrize('download', ['download_serial', 'download_multithread'])
+def test_download_cancel_during_retry_wait(download: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The first retry runs, then cancellation interrupts the second wait without another request."""
+    cancel = threading.Event()
+    waits: list[float] = []
+
+    def wait(delay: float) -> bool:
+        waits.append(delay)
+        if len(waits) == 2:
+            cancel.set()
+        return cancel.is_set()
+
+    monkeypatch.setattr(cancel, 'wait', wait)
+    requested = _script_get(monkeypatch, [_FakeResponse(503)])
+
+    (result,) = getattr(barra2_dl.download, download)([('https://example.test/a', 'a.csv')], tmp_path, cancel=cancel)
+
+    assert waits == [1, 2]
+    assert len(requested) == 2
+    assert result == barra2_dl.download.FileResult('a.csv', 'cancelled', 503, 2)
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.parametrize('download', ['download_serial', 'download_multithread'])
 def test_download_missing_folder_raises(download: str, fake_get: list[str], tmp_path: Path) -> None:
     """A missing cache folder still raises before any request."""
