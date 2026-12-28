@@ -112,6 +112,8 @@ _POINT_KEYS = ('lat', 'lon')
 _BOX_KEYS = ('north', 'south', 'east', 'west')
 # a node of the 3 x 3 block nearest_nodes returns is up to this many grid spacings from the point
 _NODE_REACH = 1.5
+# allowance in degrees for float rounding when a node is exactly that far away, e.g. 133.36 - 133.25 > 0.11
+_REACH_TOLERANCE = 1e-9
 _MAX_NODES = 9
 # a boundary whose bounding box covers more grid nodes than this is refused; a 1 GW wind farm needs about 10 to 150
 _MAX_BOUNDARY_NODES = 2500
@@ -1021,7 +1023,8 @@ def _node_problems(settings: Settings, site: Site) -> list[tuple[str, str]]:
             )
         )
     first_seen: dict[tuple[float, float], int] = {}
-    reach = _NODE_REACH * BARRA2_GRID_SPACING.get(settings.domain, 0.0)
+    spacing = BARRA2_GRID_SPACING.get(settings.domain, 0.0)
+    reach = _NODE_REACH * spacing + _REACH_TOLERANCE
     for number, node in enumerate(site.nodes, start=1):
         key = (float(node.lat), float(node.lon))
         if key in first_seen:
@@ -1029,10 +1032,8 @@ def _node_problems(settings: Settings, site: Site) -> list[tuple[str, str]]:
         first_seen.setdefault(key, number)
         if (
             site.point is not None
-            and reach
-            and (
-                abs(key[0] - float(site.point.lat)) > reach + 1e-9 or abs(key[1] - float(site.point.lon)) > reach + 1e-9
-            )
+            and spacing
+            and (abs(key[0] - float(site.point.lat)) > reach or abs(key[1] - float(site.point.lon)) > reach)
         ):
             problems.append(
                 (
@@ -1360,8 +1361,9 @@ def _location_problem(ds: xr.Dataset, requested: LatLonPoint, spacing: float, re
     else:
         lats, lons = [float(ds['lat'])], [float(ds['lon'])]
     limit = 'one grid spacing' if reach == 1 else f'{reach:g} grid spacings'
+    furthest = reach * spacing + _REACH_TOLERANCE
     for lat, lon in zip(lats, lons, strict=True):
-        if abs(lat - float(requested.lat)) > reach * spacing or abs(lon - float(requested.lon)) > reach * spacing:
+        if abs(lat - float(requested.lat)) > furthest or abs(lon - float(requested.lon)) > furthest:
             return (
                 f'The node at {lat:.3f}, {lon:.3f} is more than {limit} ({spacing}) from the requested point '
                 f'{float(requested.lat):.3f}, {float(requested.lon):.3f}; the cached data may be for another location.'

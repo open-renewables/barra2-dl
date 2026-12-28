@@ -1096,6 +1096,16 @@ def test_run_site_average4_csv_writes_the_average_and_each_node(server: _Server,
     assert all('north=' in url for url in server.requested)
 
 
+def test_run_site_average4_accepts_a_site_on_a_grid_line(server: _Server, tmp_path: Path) -> None:
+    """Nodes exactly one grid spacing away are around the site, although 133.36 - 133.25 is a hair over 0.11."""
+    site = Site('mast', LatLonPoint(-23.55, 133.25), overrides={'node_selection': 'average4'})
+
+    result = run_site(site, _settings(tmp_path))
+
+    assert (result.status, result.error) == ('ok', None)
+    assert {round(node['lon'], 2) for node in result.nodes} == {133.25, 133.36}
+
+
 def test_run_site_area_netcdf(server: _Server, tmp_path: Path) -> None:
     """A box site is an area download written as netCDF, with the node count and orog range in the summary."""
     result = run_site(Site('farm', bbox=BOX), _settings(tmp_path, format='netcdf'))
