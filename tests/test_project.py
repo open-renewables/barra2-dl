@@ -217,6 +217,22 @@ def test_project_from_dict_round_trips_a_valid_project(tmp_path: Path) -> None:
     assert project.sites[2].bbox is not None
 
 
+def test_project_from_dict_rejects_site_names_that_differ_only_in_case() -> None:
+    """The second site would overwrite the first site's run summary on a case-insensitive file system."""
+    data = {
+        'settings': VALID_PROJECT['settings'],
+        'site': [
+            {'name': 'Mast', 'lat': -23.55, 'lon': 133.4},
+            {'name': 'mast', 'lat': -33.87, 'lon': 151.21},
+        ],
+    }
+
+    with pytest.raises(ProjectError, match='ignoring case') as error:
+        project_from_dict(data)
+
+    assert _problems(error.value) == {('Mast', 'name'), ('mast', 'name')}
+
+
 def test_project_from_dict_reports_every_problem_at_once() -> None:
     """Each fault is listed with its site and key in one error."""
     data = {

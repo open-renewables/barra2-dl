@@ -718,7 +718,7 @@ def _refresh(app: GuiApp, *_args: Any) -> None:
         widget.layout.border = ''
     lines, plans, bad = _check_sites(app)
     names = [each.name for each in app.sites]
-    duplicate = len(set(names)) != len(names)
+    duplicate = len({name.casefold() for name in names}) != len(names)
     if duplicate:
         lines.append(f'<div style="color:{RED}">site names must be different</div>')
     app.problems_box.value = ''.join(lines)

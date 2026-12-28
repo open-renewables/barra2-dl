@@ -48,7 +48,7 @@ A point site may also give `nodes`.
 
 | Key | Type | Rules |
 |---|---|---|
-| `name` | text | Required. Becomes the filename prefix: letters, digits, dot, underscore and hyphen only. Unique in the project |
+| `name` | text | Required. Use only letters, digits, dots, underscores and hyphens. Names become filename prefixes and must be unique in the project regardless of case. For example, `Mast` and `mast` conflict |
 | `lat` | number | Latitude in degrees, -90 to 90. Give it with `lon` |
 | `lon` | number | Longitude in degrees, -180 to 180 |
 | `north` | number | A box site gives all four of `north`, `south`, `east` and `west`; `north` must be greater than `south` and `east` greater than `west`. A box is an area download of every node in it: netCDF only |

@@ -200,6 +200,17 @@ def test_gui_form_nodes_and_masts(app: Any) -> None:
     assert 'mast-2: ok' in app.result_box.value
 
 
+def test_gui_site_names_that_differ_only_in_case_disable_run(app: Any) -> None:
+    """Names that differ only in case share files on Windows, so they can't be run together."""
+    app.sites[0].name = 'Mast'
+    app.sites.append(gui.SiteState('mast', -23.9, 133.9))
+    gui.select(app, 0)
+
+    assert 'site names must be different' in app.problems_box.value
+    assert app.run_button.disabled
+    assert app.run_selected_button.disabled
+
+
 def test_gui_toggle_drops_a_node_chosen_twice(app: Any) -> None:
     """Clicking a chosen node again takes it off the choice."""
     gui.find(app)
