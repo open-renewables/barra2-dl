@@ -106,7 +106,7 @@ class InventoryChange:
     removed: list[str]
 
     def __str__(self) -> str:
-        """Format as '<domain> <freq>: added <names>; removed <names>'."""
+        """Format as `<domain> <freq>: added <names>; removed <names>`."""
         parts = [
             f'{verb} {", ".join(names)}' for verb, names in (('added', self.added), ('removed', self.removed)) if names
         ]

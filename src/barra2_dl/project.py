@@ -198,7 +198,7 @@ class Problem:
     message: str
 
     def __str__(self) -> str:
-        """Format as 'site <name>, key: message'."""
+        """Format as `site <name>, key: message`."""
         where = f'site <{self.site}>' if self.site else 'settings'
         return f'{where}, {self.key}: {self.message}'
 
@@ -561,8 +561,8 @@ def run_site(
     """Download, merge and write the output for one site, and write its run summary.
 
     The downloads are netCDF4 unless a nearest-node point site has download='csv', which takes the csv route. Output is
-    <name>_<domain>_<freq>_<selection>_<start>_<end>.nc, or csv files with the metadata header, beside
-    <name>_run_summary.json. A failure of the site is returned, not raised, so a loop over sites carries on; the
+    `<name>_<domain>_<freq>_<selection>_<start>_<end>.nc`, or csv files with the metadata header, beside
+    `<name>_run_summary.json`. A failure of the site is returned, not raised, so a loop over sites carries on; the
     gaps of a partial run are in missing. A cancelled run writes only the summary. The traceback of a failed merge or
     output is logged at DEBUG.
 

@@ -191,7 +191,7 @@ def convert_units(
     Other columns are left as they are.
 
     Args:
-        df: DataFrame with BARRA2 columns named <var>[unit="<unit>"], e.g. from merge_csvs_to_df.
+        df: DataFrame with BARRA2 columns named `<var>[unit="<unit>"]`, e.g. from merge_csvs_to_df.
 
     Returns:
         DataFrame: A copy with the converted columns; the input is not modified.

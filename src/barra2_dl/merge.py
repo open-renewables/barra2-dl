@@ -112,7 +112,7 @@ def merge_csvs_to_df(
     Args:
         filein_folder (str): Folder
         filename_pattern (str): Filename matching pattern. Use if multiple location files are in same folder.
-        index_for_join (str | list[str]): Pandas <on> parameter.
+        index_for_join (str | list[str]): Pandas `on` parameter.
         filenames (Sequence[str] | None): Merge exactly these files of the folder, whatever their names, instead of
             those that match filename_pattern. Leave out fixed-field files. Default None.
 
@@ -275,12 +275,12 @@ def merge_netcdf_to_dataset(
     method: wind speed is the weighted mean of each node's own speed (a scalar mean), direction comes from the
     weighted-mean ua and va (a vector mean), and the averaged ua and va are written too. The averaged speed is
     therefore not hypot(ua, va), which would be lower where the nodes' winds differ in direction. cell_methods says
-    which mean each variable is. The four node series are written beside the average as <name>_node variables on a
+    which mean each variable is. The four node series are written beside the average as `<name>_node` variables on a
     node dimension, with node_lat, node_lon, node_distance (km), node_weight and, if fixed_pattern is given, node_orog
     coordinates. lat and lon are the requested site.
 
     node_selection='nodes' keeps the chosen nodes only, each matched to a node of the response by its exact latitude and
-    longitude (a name that is not a node raises). The layout is that of average4: the <name>_node variables on a node
+    longitude (a name that is not a node raises). The layout is that of average4: the `<name>_node` variables on a node
     dimension, in the order of nodes, with node_lat, node_lon, node_distance (km, from the requested site) and, if
     fixed_pattern is given, node_orog. The mean is opt-in: with node_mean the inverse-distance weighted mean of the
     chosen nodes is written as for average4, with node_weight; without it there are no mean variables and no weights.
@@ -291,8 +291,8 @@ def merge_netcdf_to_dataset(
     variable is missing at the others, cell_overlap and cell_weight (lat, lon) say how much of each cell the boundary
     covers and the weight of each node in a mean (overlap area times the cosine of latitude, normalised), and boundary_*
     attributes describe it. With node_mean the weighted mean of the used nodes is added for every variable as
-    <name>_site_mean, by the hybrid method as for average4: speed is the weighted mean of the nodes' own speeds, ua and
-    va are weighted means, direction is taken from them.
+    `<name>_site_mean`, by the hybrid method as for average4: speed is the weighted mean of the nodes' own speeds, ua
+    and va are weighted means, direction is taken from them.
 
     node_selection='area' keeps every node: lat and lon are dimensions, the variables are (time[, height], lat, lon),
     and orog, if fixed_pattern is given, is a (lat, lon) variable. There is no requested site.
