@@ -102,11 +102,9 @@ def _template(var: str, grid: bool, fixed: bool, extension: str) -> tuple[Path, 
     """The fixture file to serve for a variable and the variable it holds, which is var when a fixture has it.
 
     The fixtures hold a few variables only. Any other is served from the nearest kind: an eastward wind from ua50m, a
-    northward wind from va50m, a fixed field from orog, and anything else from tas.
+    northward wind from va50m, and anything else from tas. The fixed fields all have their own.
     """
-    if fixed:
-        base = 'orog'
-    elif (DATA / _fixture_name(var, grid, fixed, extension)).exists():
+    if (DATA / _fixture_name(var, grid, fixed, extension)).exists():
         base = var
     else:
         base = 'va50m' if var.startswith('v') else 'ua50m' if var.startswith('u') else 'tas'
@@ -182,5 +180,5 @@ def install(monkeypatch: pytest.MonkeyPatch, fail: str = '') -> None:
     monkeypatch.setattr(
         barra2_dl.project,
         'resolve_variable_versions',
-        lambda variables, *_args, **_kwargs: dict.fromkeys([*variables, 'orog'], VERSION),
+        lambda variables, *_args, **_kwargs: dict.fromkeys([*variables, 'orog', 'sftlf'], VERSION),
     )

@@ -130,8 +130,8 @@ When a site finishes, its summary appears under the buttons:
 - **Not published by BARRA2**: the months you asked for that the server doesn't have yet. The run is still `ok`.
 - **Outputs**: the files written in the output folder.
 - **A table of files**: each file's status, HTTP status code and number of attempts.
-- **A table of nodes used**: latitude, longitude, distance in km, `orog`, and the weight or cell overlap where there is
-  one. The same nodes are ringed in orange on the map.
+- **A table of nodes used**: latitude, longitude, distance in km, `orog`, land fraction (`sftlf`, %), and the weight or
+  cell overlap where there is one. The same nodes are ringed in orange on the map.
 
 The summary is also written to `<name>_run_summary.json` beside the output. The output files are named as they are for a
 [project file](project-file.md) run. For a mast, `csv` gives one file per series with a metadata header, and `netcdf` gives

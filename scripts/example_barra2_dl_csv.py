@@ -81,7 +81,8 @@ print(barra2_vars)
 #%% md
 # ## Download point data
 # Use point_data_urlfilenames and download_multithread to download the closest node for the desired variables
-# into the target cache folder. The node altitude (orog) is downloaded too, once per node.
+# into the target cache folder. The node altitude (orog) and land fraction (sftlf) are downloaded
+# too, once per node.
 #%%
 urlfilenames = barra2_dl.download.point_data_urlfilenames(
     barra2_url = BARRA2_URL,
@@ -107,7 +108,7 @@ df_merged = barra2_dl.merge.merge_csvs_to_df(
 )
 print(df_merged.head())
 #%% md
-# The node altitude is a single value rather than a time series, so it isn't merged; read it separately.
+# The node altitude and land fraction are single values rather than time series, so they aren't merged; read them separately.
 #%%
 print(barra2_dl.merge.read_fixed_fields(cache_dir, f'{fileout_prefix}_{domain}_fx_*.csv'))
 #%%
@@ -124,12 +125,12 @@ print(df_converted.head())
 #%% md
 # ## Write the converted csv
 # THREDDS serves only the latest data, so record which dataset version each variable came from (a few small requests),
-# and read the node altitude. write_df_csv writes the converted frame under a metadata header (source, node, elevation,
+# and read the node altitude and land fraction. write_df_csv writes the converted frame under a metadata header (source, node, elevation,
 # requested point, time zone, dataset versions ...), the same header the netCDF example's write_csv gives.
 # merge.read_csv reads the file back with its header.
 #%%
 versions = barra2_dl.download.resolve_variable_versions(barra2_vars, domain, freq)
-node_altitude = barra2_dl.merge.read_fixed_fields(cache_dir, f'{fileout_prefix}_{domain}_fx_orog.csv')['orog[unit="m"]']
+fixed_fields = barra2_dl.merge.read_fixed_fields(cache_dir, f'{fileout_prefix}_{domain}_fx_*.csv')
 barra2_dl.merge.write_df_csv(
     df_converted,
     Path(output_dir) / f"{fileout_prefix}_{domain}_{freq}_{node_type}_converted_"
@@ -137,7 +138,8 @@ barra2_dl.merge.write_df_csv(
     domain = domain,
     freq = freq,
     requested = lat_lon_point,
-    orog = node_altitude,
+    orog = fixed_fields['orog[unit="m"]'],
+    sftlf = fixed_fields['sftlf[unit="%"]'],
     versions = versions,
 )
 #%% md

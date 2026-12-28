@@ -817,7 +817,7 @@ def _describe_preset(app: GuiApp) -> str:
     name, domain, freq = (app.shared_fields[key].value for key in ('preset', 'domain', 'freq'))
     variables = barra2_globals.BARRA2_PRESETS[name]
     fixed = ', '.join(barra2_globals.BARRA2_FIXED_VARS_AUTO)
-    text = f'<i>{name}: {len(variables)} variables: {", ".join(variables)}. {fixed} is added to every download.</i>'
+    text = f'<i>{name}: {len(variables)} variables: {", ".join(variables)}. {fixed} are added to every download.</i>'
     try:
         preset_variables(name, domain, freq)
     except ValueError as error:  # the preset needs variables this domain and frequency do not have
@@ -882,7 +882,9 @@ def _render(name: str, data: dict[str, Any]) -> str:
         parts.append(pd.DataFrame(data['files'])[['name', 'status', 'status_code', 'attempts']].to_html(index=False))
     if data['nodes']:
         nodes = pd.DataFrame(data['nodes'])
-        keys = [column for column in ('lat', 'lon', 'distance_km', 'orog', 'weight', 'overlap') if column in nodes]
+        keys = [
+            column for column in ('lat', 'lon', 'distance_km', 'orog', 'sftlf', 'weight', 'overlap') if column in nodes
+        ]
         parts.append(nodes[keys].to_html(index=False))
     return ''.join(parts)
 

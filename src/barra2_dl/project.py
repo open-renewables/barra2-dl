@@ -240,7 +240,7 @@ class SiteResult:
         finished: When it ended, UTC.
         variable_versions: The dataset version of each variable that BARRA2 served at the time of this run. A file that
             was already in the cache (skipped in files) may hold an earlier one.
-        nodes: The requested and actual node for each node used, with its distance and altitude.
+        nodes: The requested and actual node for each node used, with its distance, altitude and land fraction.
         unpublished: The months asked for that BARRA2 has not published, e.g. '2026-09'. They are not requested, and
             don't count as missing.
     """
@@ -277,7 +277,7 @@ class SiteData:
         finished: When it ended, UTC.
         variable_versions: The dataset version of each variable that BARRA2 served at the time of this run. A file that
             was already in the cache (skipped in files) may hold an earlier one.
-        nodes: The requested and actual node for each node used, with its distance and altitude.
+        nodes: The requested and actual node for each node used, with its distance, altitude and land fraction.
         unpublished: The months asked for that BARRA2 has not published, e.g. '2026-09'. They are not requested, and
             don't count as missing.
     """
@@ -303,6 +303,7 @@ class _Merged:
     dataset: xr.Dataset
     frame: pd.DataFrame | None = None
     orog: float | None = None
+    sftlf: float | None = None
 
 
 # endregion
@@ -739,15 +740,15 @@ def _fetch(
     # only this run's files: the cache can also hold other months, variables or boxes of a site with this name
     available = [result.filename for result in files if result.status in ('downloaded', 'skipped')]
     filenames = [name for name in available if _SERIES_FILE.search(name)]
-    # without its altitude file the output is still written, and orog is listed in missing
-    orog_file = next((name for name in available if '_fx_' in name and '_orog.' in name), None)
+    # without its altitude or land fraction the output is still written, and orog or sftlf is listed in missing
+    fixed = {_label(name): name for name in available if name not in filenames}
     if not filenames:
         return finish(error='No data files could be downloaded; see the file results.'), None
     try:
         variables = preset_variables(settings.preset, settings.domain, settings.freq)
         versions = resolve_variable_versions(variables, settings.domain, settings.freq, timeout=settings.timeout)
         data = replace(data, variable_versions=versions)
-        merged = _merge(site, settings, filenames, orog_file, versions)
+        merged = _merge(site, settings, filenames, fixed, versions)
         data = replace(data, nodes=_nodes(merged.dataset, _selection(site, settings)))
         if site.polygon is not None:
             attrs = merged.dataset.attrs
@@ -1252,19 +1253,23 @@ def _merge(
     site: Site,
     settings: Settings,
     filenames: list[str],
-    orog_file: str | None,
+    fixed: dict[str, str],
     versions: dict[str, str],
 ) -> _Merged:
     """Merge the time series files named in filenames, which this run asked for, and keep its dates only.
 
-    orog_file is the altitude file, or None if it could not be downloaded.
+    fixed names the file of each fixed field, orog and sftlf, that could be downloaded.
     """
     cache = str(settings.cache)
     selection = _selection(site, settings)
+    nearest = selection == 'nearest'
     requested = cast(LatLonPoint, site.point)  # box sites are never the csv download; their requested point is unused
-    orog = None
-    if selection == 'nearest' and orog_file:
-        orog = read_fixed_fields(cache, orog_file).get('orog[unit="m"]')
+    values = (
+        {var: next(iter(read_fixed_fields(cache, name).values()), None) for var, name in fixed.items()}
+        if nearest
+        else {}
+    )
+    orog, sftlf = values.get('orog'), values.get('sftlf')
     if settings.download == 'csv':
         frame = merge_csvs_to_df(cache, index_for_join=BARRA2_INDEX, filenames=filenames)
         frame = frame[_within_dates(frame['time'], settings)].reset_index(drop=True)
@@ -1272,9 +1277,15 @@ def _merge(
             raise ValueError(_no_data(settings))
         frame = convert_wind_components(frame)
         ds = to_dataset(
-            frame, domain=settings.domain, freq=settings.freq, requested=requested, orog=orog, versions=versions
+            frame,
+            domain=settings.domain,
+            freq=settings.freq,
+            requested=requested,
+            orog=orog,
+            versions=versions,
+            sftlf=sftlf,
         )
-        return _Merged(ds, frame, orog)
+        return _Merged(ds, frame, orog, sftlf)
     ds = merge_netcdf_to_dataset(
         cache,
         domain=settings.domain,
@@ -1283,7 +1294,9 @@ def _merge(
         orog=orog,
         node_selection=selection,
         versions=versions,
-        fixed_pattern=orog_file if selection != 'nearest' else None,
+        fixed_pattern=None if nearest else fixed.get('orog'),
+        sftlf=sftlf,
+        sftlf_pattern=None if nearest else fixed.get('sftlf'),
         nodes=site.nodes,
         node_mean=site.node_mean,
         polygon=site.polygon,
@@ -1322,6 +1335,7 @@ def _write_outputs(site: Site, settings: Settings, merged: _Merged, versions: di
             requested=site.point,
             orog=merged.orog,
             versions=versions,
+            sftlf=merged.sftlf,
         )
         return [path]
     if settings.format == 'csv':
@@ -1356,10 +1370,10 @@ def _location_problem(ds: xr.Dataset, requested: LatLonPoint, spacing: float, re
 
 
 def _nodes(ds: xr.Dataset, selection: str) -> list[dict[str, Any]]:
-    """Describe the nodes in a Dataset: requested and actual position, distance and altitude, or an area's extent."""
+    """Describe the nodes in a Dataset: position, distance, altitude and land fraction, or an area's extent."""
     if selection == 'area' and 'cell_weight' in ds:
         centroid = (float(ds.attrs['boundary_centroid_lat']), float(ds.attrs['boundary_centroid_lon']))
-        orog = ds.get('orog')
+        orog, sftlf = ds.get('orog'), ds.get('sftlf')
         return [
             {
                 'lat': float(lat),
@@ -1367,6 +1381,7 @@ def _nodes(ds: xr.Dataset, selection: str) -> list[dict[str, Any]]:
                 'overlap': float(ds['cell_overlap'].sel(lat=lat, lon=lon)),
                 'weight': float(ds['cell_weight'].sel(lat=lat, lon=lon)),
                 'orog': float(orog.sel(lat=lat, lon=lon)) if orog is not None else None,
+                'sftlf': float(sftlf.sel(lat=lat, lon=lon)) if sftlf is not None else None,
                 'distance_km': float(distance_km(*centroid, lat, lon)),
             }
             for lat in ds['lat'].to_numpy()
@@ -1374,12 +1389,14 @@ def _nodes(ds: xr.Dataset, selection: str) -> list[dict[str, Any]]:
             if float(ds['cell_weight'].sel(lat=lat, lon=lon)) > 0
         ]
     if selection == 'area':
-        orog = ds.get('orog')
+        orog, sftlf = ds.get('orog'), ds.get('sftlf')
         return [
             {
                 'count': int(ds.sizes['lat'] * ds.sizes['lon']),
                 'orog_min': float(orog.min()) if orog is not None else None,
                 'orog_max': float(orog.max()) if orog is not None else None,
+                'sftlf_min': float(sftlf.min()) if sftlf is not None else None,
+                'sftlf_max': float(sftlf.max()) if sftlf is not None else None,
             }
         ]
     requested = (float(ds['requested_lat']), float(ds['requested_lon']))
@@ -1393,6 +1410,7 @@ def _nodes(ds: xr.Dataset, selection: str) -> list[dict[str, Any]]:
                 'distance_km': float(ds['node_distance'][k]),
                 'weight': float(ds['node_weight'][k]) if 'node_weight' in ds else None,
                 'orog': float(ds['node_orog'][k]) if 'node_orog' in ds else None,
+                'sftlf': float(ds['node_sftlf'][k]) if 'node_sftlf' in ds else None,
                 'node': k + 1,
             }
             for k in range(ds.sizes['node'])
@@ -1406,6 +1424,7 @@ def _nodes(ds: xr.Dataset, selection: str) -> list[dict[str, Any]]:
             'lon': lon,
             'distance_km': float(distance_km(*requested, lat, lon)),
             'orog': float(ds.attrs['orog']) if 'orog' in ds.attrs else None,
+            'sftlf': float(ds.attrs['sftlf']) if 'sftlf' in ds.attrs else None,
         }
     ]
 

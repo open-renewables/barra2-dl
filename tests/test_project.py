@@ -44,7 +44,7 @@ live_network = pytest.mark.skipif(not os.environ.get('BARRA2_LIVE'), reason='liv
 
 DATA = Path(__file__).parent / 'data'  # small point and grid files built by scripts/build_test_fixtures.py
 FIXTURE_VARS = ['ua50m', 'va50m', 'tas']
-VERSIONS = {'ua50m': 'v20240516', 'va50m': 'v20240516', 'tas': 'v20231001', 'orog': 'v20231001'}
+VERSIONS = {'ua50m': 'v20240516', 'va50m': 'v20240516', 'tas': 'v20231001', 'orog': 'v20231001', 'sftlf': 'v20231001'}
 POINT = LatLonPoint(-23.55, 133.40)  # the location the fixtures were requested for
 BOX = LatLonBBox(north=-23.4, south=-23.7, east=133.5, west=133.2)  # inside the grid fixtures' bounds
 
@@ -777,6 +777,7 @@ def test_plan_site_lists_the_files_and_which_are_cached(server: _Server, tmp_pat
         ('mast_AUS-11_1hr_va50m_20230101_20230131.nc', False),
         ('mast_AUS-11_1hr_tas_20230101_20230131.nc', True),
         ('mast_AUS-11_fx_orog.nc', False),
+        ('mast_AUS-11_fx_sftlf.nc', False),
     ]
     assert all(file.url.startswith('https://') and file.problem is None for file in plan.files)
     assert server.requested == []
@@ -1032,8 +1033,9 @@ def test_run_site_nearest_csv_writes_output_with_header_and_summary(server: _Ser
     assert header['Node selection'] == 'nearest'
     assert header['Dataset versions'] == 'v20231001, v20240516'
     assert float(header['Elevation']) == pytest.approx(747.6107, abs=1e-3)
+    assert float(header['Land fraction']) == 100.0
     assert 'ua50m[unit="m s-1"]' in frame.columns
-    assert [file.status for file in result.files] == ['downloaded'] * 4
+    assert [file.status for file in result.files] == ['downloaded'] * 5
     assert all('accept=netcdf4' in url for url in server.requested)
     assert result.summary_path == settings.out / 'mast_run_summary.json'
     assert json.loads(result.summary_path.read_text()) == json.loads(json.dumps(site_result_to_dict(result)))
@@ -1079,6 +1081,7 @@ def test_run_site_netcdf_output(server: _Server, tmp_path: Path) -> None:
     with xr.open_dataset(result.outputs[0]) as ds:
         assert ds.attrs['node_selection'] == 'nearest'
         assert float(ds.attrs['orog']) == pytest.approx(747.6107, abs=1e-3)
+        assert float(ds.attrs['sftlf']) == result.nodes[0]['sftlf'] == 100.0
 
 
 def test_run_site_average4_csv_writes_the_average_and_each_node(server: _Server, tmp_path: Path) -> None:
@@ -1089,6 +1092,7 @@ def test_run_site_average4_csv_writes_the_average_and_each_node(server: _Server,
     assert [path.name.split('_')[3] for path in result.outputs] == ['average4', 'node1', 'node2', 'node3', 'node4']
     assert len(result.nodes) == 4
     assert {'requested_lat', 'lat', 'distance_km', 'weight', 'orog'} <= set(result.nodes[0])
+    assert [node['sftlf'] for node in result.nodes] == [100.0] * 4
     assert all('north=' in url for url in server.requested)
 
 
@@ -1100,6 +1104,7 @@ def test_run_site_area_netcdf(server: _Server, tmp_path: Path) -> None:
     assert [path.name for path in result.outputs] == ['farm_AUS-11_1hr_area_20230101_20230131.nc']
     assert result.nodes[0]['count'] == 9
     assert result.nodes[0]['orog_min'] <= result.nodes[0]['orog_max']
+    assert (result.nodes[0]['sftlf_min'], result.nodes[0]['sftlf_max']) == (100.0, 100.0)
     assert result.inputs['selection'] == 'area'
 
 
@@ -1111,11 +1116,12 @@ def test_run_site_csv_download_takes_the_csv_route(server: _Server, tmp_path: Pa
 
     assert result.status == 'ok'
     assert all('accept=csv_file' in url for url in server.requested)
-    assert sorted(path.suffix for path in settings.cache.iterdir()) == ['.csv'] * 4
+    assert sorted(path.suffix for path in settings.cache.iterdir()) == ['.csv'] * 5
     assert [path.name for path in result.outputs] == ['mast_AUS-11_1hr_nearest_20230101_20230131.csv']
     frame, header = read_csv(result.outputs[0])
     assert header['Node selection'] == 'nearest'
     assert float(header['Elevation']) == pytest.approx(747.6107, abs=1e-3)
+    assert float(header['Land fraction']) == 100.0
     assert 'v50m[unit="m s-1"]' in frame.columns
 
 
@@ -1127,7 +1133,7 @@ def test_run_site_resumes_from_the_cache(server: _Server, tmp_path: Path) -> Non
 
     result = run_site(Site('mast', POINT), settings)
 
-    assert [file.status for file in result.files] == ['skipped'] * 4
+    assert [file.status for file in result.files] == ['skipped'] * 5
     assert len(server.requested) == requests_made
     assert result.status == 'ok'
 
@@ -1361,7 +1367,7 @@ def test_run_site_missing_month_is_a_partial_result(server: _Server, tmp_path: P
     assert result.status == 'partial'
     assert result.missing == ['tas 2023-01']
     assert result.outputs
-    assert [file.status for file in result.files] == ['downloaded', 'downloaded', 'failed', 'downloaded']
+    assert [file.status for file in result.files] == ['downloaded', 'downloaded', 'failed', 'downloaded', 'downloaded']
     assert json.loads(result.summary_path.read_text())['missing'] == ['tas 2023-01']
 
 
@@ -1379,19 +1385,22 @@ def test_run_site_missing_month_is_a_partial_result(server: _Server, tmp_path: P
     ],
     ids=['nearest', 'csv-download', 'average4-csv', 'average4', 'nodes-csv', 'nodes-mean', 'box', 'polygon'],
 )
-def test_run_site_without_the_altitude_is_a_partial_result(
-    site: Site, output_format: str, server: _Server, tmp_path: Path
+@pytest.mark.parametrize('field', ['orog', 'sftlf'])
+def test_run_site_without_a_fixed_field_is_a_partial_result(
+    field: str, site: Site, output_format: str, server: _Server, tmp_path: Path
 ) -> None:
-    """For every node selection a failed altitude download still writes the output, and lists orog in missing."""
-    server.fail = ('var=orog',)
+    """For every node selection a failed altitude or land fraction still writes the output, and is listed in missing."""
+    server.fail = (f'var={field}',)
+    other = 'sftlf' if field == 'orog' else 'orog'
 
     result = run_site(site, _settings(tmp_path, format=output_format))
 
-    assert (result.status, result.error, result.missing) == ('partial', None, ['orog'])
+    assert (result.status, result.error, result.missing) == ('partial', None, [field])
     assert result.outputs
     assert all(path.is_file() for path in result.outputs)
-    assert all(node.get('orog') is None and node.get('orog_min') is None for node in result.nodes)
-    assert json.loads(result.summary_path.read_text())['missing'] == ['orog']
+    assert all(node.get(field) is None and node.get(f'{field}_min') is None for node in result.nodes)
+    assert all(node.get(other) is not None or node.get(f'{other}_min') is not None for node in result.nodes)
+    assert json.loads(result.summary_path.read_text())['missing'] == [field]
 
 
 def test_run_site_no_data_is_a_failed_result_not_an_exception(server: _Server, tmp_path: Path) -> None:
@@ -1403,7 +1412,7 @@ def test_run_site_no_data_is_a_failed_result_not_an_exception(server: _Server, t
     assert result.status == 'failed'
     assert result.outputs == []
     assert 'No data files' in str(result.error)
-    assert sorted(result.missing) == ['orog', 'tas 2023-01', 'ua50m 2023-01', 'va50m 2023-01']
+    assert sorted(result.missing) == ['orog', 'sftlf', 'tas 2023-01', 'ua50m 2023-01', 'va50m 2023-01']
     assert [path.name for path in result.summary_path.parent.iterdir()] == ['mast_run_summary.json']
 
 
@@ -1479,7 +1488,7 @@ def test_run_site_cancel_writes_only_the_summary(server: _Server, tmp_path: Path
     result = run_site(Site('mast', POINT), _settings(tmp_path), cancel=cancel)
 
     assert result.status == 'cancelled'
-    assert [file.status for file in result.files] == ['cancelled'] * 4
+    assert [file.status for file in result.files] == ['cancelled'] * 5
     assert result.outputs == []
     assert server.requested == []
     assert json.loads(result.summary_path.read_text())['status'] == 'cancelled'
@@ -1494,7 +1503,7 @@ def test_run_site_progress_sees_every_file(server: _Server, tmp_path: Path) -> N
 
     run_site(Site('mast', POINT), _settings(tmp_path), progress=progress)
 
-    assert seen == [(1, 4, 'downloaded'), (2, 4, 'downloaded'), (3, 4, 'downloaded'), (4, 4, 'downloaded')]
+    assert seen == [(done, 5, 'downloaded') for done in range(1, 6)]
 
 
 def test_run_site_invalid_settings_raise_before_any_request(server: _Server, tmp_path: Path) -> None:
@@ -1582,7 +1591,7 @@ def test_run_site_nodes_that_are_not_grid_nodes_fail_the_site_and_keep_the_cache
     assert 'is not a node of AUS-11' in result.error
     assert 'nearest_nodes' in result.error
     assert result.outputs == []
-    assert len(list(settings.cache.iterdir())) == 4
+    assert len(list(settings.cache.iterdir())) == 5
     assert result.summary_path.exists()
 
 
@@ -1645,7 +1654,10 @@ def test_run_site_polygon_summary_lists_the_nodes_used_with_their_weights(server
         [-23.54, 133.36, -23.54, 133.47]
     )
     assert [node['weight'] for node in result.nodes] == pytest.approx([0.5, 0.5])
-    assert all(0 < node['overlap'] < 1 and node['orog'] and node['distance_km'] > 0 for node in result.nodes)
+    assert all(
+        0 < node['overlap'] < 1 and node['orog'] and node['sftlf'] == 100.0 and node['distance_km'] > 0
+        for node in result.nodes
+    )
     assert json.loads(result.summary_path.read_text())['nodes'] == json.loads(json.dumps(result.nodes))
 
 

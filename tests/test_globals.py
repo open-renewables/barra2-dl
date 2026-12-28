@@ -195,9 +195,9 @@ def test_presets_have_no_repeats() -> None:
 
 
 @pytest.mark.parametrize('domain', BARRA2_DOMAINS)
-def test_fixed_vars_auto_is_orog(domain: str) -> None:
-    """The node altitude orog is added to every point download and is a fixed field (RFC-002 decision 2)."""
-    assert BARRA2_FIXED_VARS_AUTO == ['orog']
+def test_fixed_vars_auto_is_orog_and_sftlf(domain: str) -> None:
+    """The altitude orog and land fraction sftlf are added to every download, and are fixed fields."""
+    assert BARRA2_FIXED_VARS_AUTO == ['orog', 'sftlf']
     assert set(BARRA2_FIXED_VARS_AUTO) <= BARRA2_VARS[(domain, BARRA2_FIXED_FREQ)]
 
 
