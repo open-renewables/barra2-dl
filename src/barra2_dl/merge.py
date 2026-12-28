@@ -383,7 +383,7 @@ def write_csv(ds: xr.Dataset, folder: str | Path, prefix: str, *, header: bool =
     One file per frame of dataset_to_frames, named f'{prefix}_{domain}_{freq}_{frame}_{first}_{last}.csv', with first
     and last the dates (%Y%m%d) of the Dataset's first and last time. The header mirrors the netCDF attributes as
     key,value lines (source, domain, time step, node, elevation, requested point, distance, time zone, versions,
-    download date, license), then a blank line, then the usual columns. Software that skips leading lines, such as
+    merge date, license), then a blank line, then the usual columns. Software that skips leading lines, such as
     Windographer, strips it; in pandas use read_csv here, or skiprows=int(header['Header lines']).
 
     Args:
@@ -654,7 +654,11 @@ def _global_attrs(
         'freq': freq,
         'node_selection': node_selection,
         'barra2_version': ', '.join(versions) or 'latest',
-        'downloaded': today,
+        'merged': today,
+        'comment': (
+            'barra2_version is the version BARRA2 served on the merged date. '
+            'Files that were already in the cache may hold an earlier version.'
+        ),
         'history': f'{today}: created by barra2-dl {version("barra2-dl")}',
         'license': _LICENSE,
         'references': _REFERENCES,
@@ -1191,7 +1195,8 @@ def _csv_header(ds: xr.Dataset, frame_name: str) -> list[tuple[str, str]]:
         ('Time zone', 'UTC'),
         ('Time stamp', 'instantaneous at the stamp; time-mean variables (pr, rsds) are stamped mid-step'),
         ('Dataset versions', ds.attrs['barra2_version']),
-        ('Downloaded', ds.attrs['downloaded']),
+        # a Dataset saved by 0.8.0 or before has the date in downloaded
+        ('Merged', ds.attrs.get('merged', ds.attrs.get('downloaded'))),
         ('Created by', f'barra2-dl {version("barra2-dl")}'),
         ('License', ds.attrs['license']),
         ('References', ds.attrs['references']),

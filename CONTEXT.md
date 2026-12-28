@@ -171,7 +171,7 @@ _Avoid_: Log (it is data for a reader or an interface, not progress messages)
 
 **Metadata header**:
 The `key,value` block at the top of a csv written by `merge.write_csv` or `merge.write_df_csv`, ending in a blank line: source, node, elevation,
-requested point, time zone, dataset versions and download date, mirroring the Dataset attributes. `merge.read_csv`
+requested point, time zone, dataset versions and merge date, mirroring the Dataset attributes. `merge.read_csv`
 returns it as a dict. The csv route's merged file has none; its converted file has it.
 _Avoid_: Header row (that is the column names)
 

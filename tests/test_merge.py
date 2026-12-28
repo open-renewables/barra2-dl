@@ -328,7 +328,9 @@ def test_to_dataset_attributes() -> None:
     assert ds.attrs['Conventions'] == 'CF-1.10'
     assert (ds.attrs['domain'], ds.attrs['freq'], ds.attrs['node_selection']) == ('AUST-04', '1hr', 'nearest')
     assert ds.attrs['barra2_version'] == 'latest'
-    assert len(str(ds.attrs['downloaded'])) == len('2020-01-01')
+    assert len(str(ds.attrs['merged'])) == len('2020-01-01')
+    assert 'downloaded' not in ds.attrs
+    assert 'on the merged date' in str(ds.attrs['comment'])
     assert ds.attrs['orog'] == 33.05
     assert 'BARRA-C2' in str(ds.attrs['source'])
     assert 'barra2-dl' in str(ds.attrs['history'])
@@ -1394,6 +1396,17 @@ def test_write_csv_round_trips_each_frame_and_header(dataset: Callable[[], xr.Da
         assert header == dict(_csv_header(ds, name))
 
 
+def test_write_csv_reads_the_date_of_a_dataset_saved_by_an_earlier_release(tmp_path: Path) -> None:
+    """Up to 0.8.0 the merge date was in an attribute called downloaded."""
+    ds = _nearest()
+    del ds.attrs['merged']
+    ds.attrs['downloaded'] = '2026-10-31'
+
+    (path,) = write_csv(ds, tmp_path, 'site')
+
+    assert read_csv(path)[1]['Merged'] == '2026-10-31'
+
+
 def test_write_csv_nearest_header_values_come_from_the_dataset(tmp_path: Path) -> None:
     """The header repeats the Dataset's attributes and coordinates, and the nearest node's distance."""
     ds = _nearest()
@@ -1418,7 +1431,7 @@ def test_write_csv_nearest_header_values_come_from_the_dataset(tmp_path: Path) -
         'Time zone',
         'Time stamp',
         'Dataset versions',
-        'Downloaded',
+        'Merged',
         'Created by',
         'License',
         'References',
@@ -1436,7 +1449,7 @@ def test_write_csv_nearest_header_values_come_from_the_dataset(tmp_path: Path) -
         float(distance_km(SITE.lat, SITE.lon, float(ds['lat']), float(ds['lon'])))
     )
     assert header['Dataset versions'] == ds.attrs['barra2_version'] == 'v20231001, v20240516'
-    assert header['Downloaded'] == ds.attrs['downloaded']
+    assert header['Merged'] == ds.attrs['merged']
     assert header['Created by'].startswith('barra2-dl ')
     assert (header['License'], header['References']) == (ds.attrs['license'], ds.attrs['references'])
     assert header['Header lines'] == '22'

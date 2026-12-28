@@ -523,7 +523,8 @@ def resolve_variable_versions(
     THREDDS serves only 'latest', but each file's attributes name the version it holds (variable_version, e.g.
     'v20240516'). One small OPeNDAP attribute request is made per variable, and tried up to three times after a
     timeout, connection error or server error; a variable that can't be resolved is recorded as 'latest' and logged.
-    Versions differ between variables, so the result is a dict.
+    Versions differ between variables, so the result is a dict. It is the version served now: a file already in the
+    cache may hold an earlier one.
 
     Args:
         barra2_vars (list): Variables as given to point_data_urlfilenames; aliases (ua10m) are resolved to server names.
