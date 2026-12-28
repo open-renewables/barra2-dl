@@ -566,8 +566,8 @@ def download_serial(
         urlfilenames (list[URLFilenamePair]): A list of URLFilenamePair of the files to be downloaded.
         folder_path (str | Path): The path where the file should be saved.
         progress (ProgressCallback | None): Called as progress(done, total, result) once per file, in order.
-        cancel (threading.Event | None): Once set, no new request starts and the files not yet attempted come back as
-            cancelled.
+        cancel (threading.Event | None): Once set, no new request starts, retries included, and the files not yet
+            attempted or waiting for a retry come back as cancelled.
         timeout (float): Seconds to wait for the server to connect, and between bytes of its response. Default 20.
         retries (int): How many times to retry a file after a timeout, connection error, server error (5xx) or empty
             response, waiting 1, 2, 4... seconds (at most 60) before each. 0 turns retries off. Default 3.
@@ -628,8 +628,8 @@ def download_multithread(
         workers (int): Number of parallel downloads, at least 1. Default None: default_workers(), one fewer
             than the CPUs of the machine it runs on.
         progress (ProgressCallback | None): Called as progress(done, total, result) once per file, in order.
-        cancel (threading.Event | None): Once set, no new request starts, the files not yet attempted come back as
-            cancelled, and requests already under way finish.
+        cancel (threading.Event | None): Once set, no new request starts, retries included, the files not yet attempted
+            or waiting for a retry come back as cancelled, and requests already under way finish.
         timeout (float): Seconds to wait for the server to connect, and between bytes of its response. Default 20.
         retries (int): How many times to retry a file after a timeout, connection error, server error (5xx) or empty
             response, waiting 1, 2, 4... seconds (at most 60) before each. 0 turns retries off. Default 3.
@@ -932,7 +932,9 @@ def _fetch(
     if cancel is not None and cancel.is_set():
         return FileResult(filename, 'cancelled')
     try:
-        return _download_file(url, filename, folder_path, session=session(), timeout=timeout, retries=retries)
+        return _download_file(
+            url, filename, folder_path, session=session(), timeout=timeout, retries=retries, cancel=cancel
+        )
     except FileNotFoundError:
         raise
     except OSError as error:  # a full disk or a locked file, which another request won't fix
@@ -951,6 +953,43 @@ def _collect(results: Iterable[FileResult], total: int, progress: ProgressCallba
     return collected
 
 
+def _get(
+    url: str,
+    *,
+    session: requests.Session,
+    timeout: float,
+    retries: int,
+    cancel: threading.Event | None = None,
+) -> tuple[requests.Response | requests.RequestException, int, bool]:
+    """Request the url, retrying a timeout, connection error, server error (5xx) or empty response.
+
+    The waits are 1, 2, 4... seconds, at most _MAX_RETRY_DELAY. Any other status (404 included) is not retried. Setting
+    cancel ends the wait and stops the retries.
+
+    Returns:
+        tuple[requests.Response | requests.RequestException, int, bool]: The last response, or the error of a request
+        that got none; the attempts made; and whether cancel stopped a retry.
+    """
+    attempt = 0
+    while True:
+        attempt += 1
+        reply: requests.Response | requests.RequestException
+        try:
+            reply = session.get(url, timeout=timeout)
+        except requests.RequestException as error:
+            reply = error
+            retry = True
+        else:
+            retry = reply.status_code >= 500 or (reply.status_code == 200 and not reply.content)
+        if not retry or attempt > retries:
+            return reply, attempt, False
+        delay = min(2 ** (attempt - 1), _MAX_RETRY_DELAY)
+        if cancel is None:
+            time.sleep(delay)
+        elif cancel.wait(delay):
+            return reply, attempt, True
+
+
 def _download_file(
     url: str,
     file_name: str,
@@ -959,13 +998,13 @@ def _download_file(
     session: requests.Session,
     timeout: float = 20,
     retries: int = 3,
+    cancel: threading.Event | None = None,
 ) -> FileResult:
     """Download the file from the url and save it as folder_path/filename.
 
-    An existing file is skipped. A timeout, connection error, server error (5xx) or empty response is retried after
-    1, 2, 4... seconds, at most _MAX_RETRY_DELAY; any other status (404 included) is not retried. The final
-    failure is logged as an error and returned in the result, never raised. The response is written to <file_name>.part
-    and renamed, so the final name only ever holds a complete response.
+    An existing file is skipped. A failed request is retried as _get describes. The final failure is logged as an
+    error and returned in the result, never raised. The response is written to <file_name>.part and renamed, so the
+    final name only ever holds a complete response.
 
     Args:
         url (str): The URL of the file to be downloaded.
@@ -974,9 +1013,11 @@ def _download_file(
         session (requests.Session): The session to make the requests with.
         timeout (float): Seconds to wait for the server.
         retries (int): How many times to retry.
+        cancel (threading.Event | None): Set it to stop the retries.
 
     Returns:
-        FileResult: downloaded, skipped or failed, with the last status code, the attempts made and any error.
+        FileResult: downloaded, skipped, failed or cancelled (before a retry), with the last status code, the attempts
+        made and any error.
 
     Raises:
         FileNotFoundError: If folder does not exist.
@@ -995,31 +1036,25 @@ def _download_file(
         logger.info(f'<{file_name}> already exists in the folder <{folder_path}>. File not downloaded.')
         return FileResult(file_name, 'skipped')
 
+    reply, attempts, cancelled = _get(url, session=session, timeout=timeout, retries=retries, cancel=cancel)
     status_code: int | None = None
-    error = ''
-    attempt = 0
-    while True:
-        attempt += 1
-        try:
-            response = session.get(url, timeout=timeout)
-        except requests.RequestException as exception:
-            status_code, error, retry = None, f'{type(exception).__name__}: {exception}', True
-        else:
-            status_code = response.status_code
-            if status_code == 200 and response.content:
-                # the final name only ever holds a complete response: write beside it, then rename
-                part_file = folder / f'{file_name}.part'
-                part_file.write_bytes(response.content)
-                part_file.replace(folder_file)
-                logger.info(f'<{file_name}> downloaded to <{folder_path}>')
-                return FileResult(file_name, 'downloaded', status_code, attempt)
-            error = 'The response was empty.' if status_code == 200 else f'Status code: {status_code}'
-            retry = status_code == 200 or status_code >= 500
-        if not retry or attempt > retries:
-            break
-        time.sleep(min(2 ** (attempt - 1), _MAX_RETRY_DELAY))
+    if isinstance(reply, requests.RequestException):
+        error = f'{type(reply).__name__}: {reply}'
+    else:
+        status_code = reply.status_code
+        if status_code == 200 and reply.content:
+            # the final name only ever holds a complete response: write beside it, then rename
+            part_file = folder / f'{file_name}.part'
+            part_file.write_bytes(reply.content)
+            part_file.replace(folder_file)
+            logger.info(f'<{file_name}> downloaded to <{folder_path}>')
+            return FileResult(file_name, 'downloaded', status_code, attempts)
+        error = 'The response was empty.' if status_code == 200 else f'Status code: {status_code}'
+    if cancelled:
+        logger.info(f'<{file_name}> Cancelled before a retry. {error}')
+        return FileResult(file_name, 'cancelled', status_code, attempts, error)
     logger.error(f'<{file_name}> Failed to download. {error}')
-    return FileResult(file_name, 'failed', status_code, attempt, error)
+    return FileResult(file_name, 'failed', status_code, attempts, error)
 
 
 def _check_cache(urlfilenames: list[URLFilenamePair], folder_path: str | Path) -> None:
