@@ -1,9 +1,14 @@
-"""Tests that docs/project-file.md lists the keys the project loader knows and that its examples load."""
+"""Tests of the user docs against the code.
 
+docs/project-file.md lists the keys the project loader knows and its examples load, and the docstrings on the Modules
+page keep their placeholders.
+"""
+
+import ast
 import json
 import re
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -13,6 +18,7 @@ import pytest
 from barra2_dl.project import ProjectError, project_from_dict
 
 DOC = Path(__file__).parent.parent / 'docs' / 'project-file.md'
+SOURCES = sorted((Path(__file__).parent.parent / 'src' / 'barra2_dl').glob('*.py'))
 SETTINGS_DEFAULTS = {'settings': {'start': date(2023, 1, 1), 'end': date(2023, 1, 31), 'format': 'netcdf'}}
 FARM = {
     'type': 'Feature',
@@ -45,6 +51,17 @@ def _known_keys(data: Mapping[str, Any], marker: str) -> list[str]:
     return message.split('Known: ')[1].rstrip('.').split(', ')
 
 
+def _public_docstrings(body: list[ast.stmt]) -> Iterator[str]:
+    """The strings standing alone in a module or class body, and the docstrings of its public functions and classes."""
+    for node in body:
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            yield node.value.value
+        elif isinstance(node, ast.ClassDef) and not node.name.startswith('_'):
+            yield from _public_docstrings(node.body)
+        elif isinstance(node, ast.FunctionDef) and not re.match('_[^_]', node.name):
+            yield ast.get_docstring(node) or ''
+
+
 def test_project_file_settings_keys_match_the_loader() -> None:
     """Every key the loader accepts in [settings] is documented, and nothing else is."""
     known = _known_keys(
@@ -69,3 +86,12 @@ def test_project_file_examples_load(tmp_path: Path) -> None:
         if 'settings' not in data:
             data |= SETTINGS_DEFAULTS
         assert project_from_dict(data, tmp_path).sites
+
+
+@pytest.mark.parametrize('source', SOURCES, ids=lambda path: path.stem)
+def test_public_docstrings_keep_placeholders_in_backticks(source: Path) -> None:
+    """A bare <name> is read as an HTML tag, so it disappears from the Modules page."""
+    docstrings = _public_docstrings(ast.parse(source.read_text(encoding='utf-8')).body)
+    bare = [found for text in docstrings for found in re.findall(r'<[A-Za-z]\w*>', re.sub(r'`[^`]*`', '', text))]
+
+    assert bare == []

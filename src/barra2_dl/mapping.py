@@ -281,7 +281,7 @@ def nearest_nodes(
     domain, so n is at most 9. Distances are great-circle, ties go to the lower latitude then longitude. For n = 4 these
     are normally, but not always, the four nodes that surround the point, which the four-node average uses.
 
-    With cache, the two files are kept in <cache>/nodes and a repeat lookup of the same point makes no request. A
+    With cache, the two files are kept in `<cache>/nodes` and a repeat lookup of the same point makes no request. A
     cached file is checked as every cache file is (download.CacheMismatchError) and nothing is deleted. Without cache
     nothing is written.
 
@@ -320,7 +320,7 @@ def polygon_nodes(
     Polygon.cell_overlap then keeps those the polygon really overlaps. The distance of each node is from the polygon's
     centroid.
 
-    With cache, the two files are kept in <cache>/nodes and a repeat lookup of the same polygon makes no request.
+    With cache, the two files are kept in `<cache>/nodes` and a repeat lookup of the same polygon makes no request.
     Without cache nothing is written.
 
     Args:
