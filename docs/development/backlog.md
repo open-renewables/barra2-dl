@@ -50,6 +50,17 @@ The detail is in the [roadmap](requirements/wind-engineering-roadmap-prd.md).
 - Data-quality and summary report
   ([section 3](requirements/wind-engineering-roadmap-prd.md#3-opportunities-ranked), item 9).
 
+## Deferred refactoring
+
+- One assembly of the Dataset layout in `merge.py`. Heights, period variables, wind and the weighted mean are each written
+  twice: for pandas series (`nearest`, `average4`, `nodes`) and for xarray grids (`area`, polygon). Do it just before the first
+  derived variable, which would otherwise be written twice too. No output should change, apart from the rule below.
+  - First choose one rule for missing values, because the two differ. Where a used node has no value, the `average4` and
+    `nodes` mean is missing, but the site mean of a boundary is taken over the remaining nodes without saying so. Suggested
+    rule: the mean is missing, since a changing set of nodes can put false steps in a wind record. BARRA2 documents gaps at
+    150 m and 200 m over high ground on AUS-11; a check of 36 nodes around Mt Kosciuszko for January 2023 found none.
+  - Where every node is missing, the series route drops the time and the grid route keeps it as missing.
+
 ## Tooling and process (from the scratch-cookiecutter-uv template review)
 
 - Ruff niceties from the template: `fix = true`, `format.preview`.
