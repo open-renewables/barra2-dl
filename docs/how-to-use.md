@@ -327,11 +327,12 @@ Here the units are those in the DataFrame, so a frame passed through `convert_un
 - Other variables (`tas`, `ps`, `hurs`, `ta50m` ...) keep their BARRA2 names and units, with the inventory's long name
   and cell methods as attributes.
 - `lat` and `lon` are the BARRA2 node; `requested_lat` and `requested_lon` are the site you asked for.
-- Global attributes record the domain, frequency, node selection, the BARRA2 dataset version and the download date,
+- Global attributes record the domain, frequency, node selection, the BARRA2 dataset version and the merge date,
   the node altitude (`orog`), the barra2-dl version, the licence and a reference. The dataset version is not
   pinned: THREDDS serves only the latest, so `barra2_version` records the version that `latest` resolved to when
-  you downloaded (for example `v20240516`), per variable and overall, and `downloaded` says when. Without
-  `versions` it reads `latest`.
+  the files were merged (for example `v20240516`), per variable and overall, and `merged` says when. Without
+  `versions` it reads `latest`. Files already in the cache may be older: see
+  [New dataset versions](#new-dataset-versions).
 
 ## Choosing the nodes
 
@@ -543,6 +544,16 @@ df = barra2_dl.merge.merge_csvs_to_df(str(cache_dir), index_for_join=BARRA2_INDE
 
 `merge_netcdf_to_dataset` takes `filenames` in the same way.
 
+### New dataset versions
+
+A cached file keeps the data it was downloaded with, but the version and date in the output (`barra2_version` and
+`merged`, or `Dataset versions` and `Merged` in a csv) are those of the run that merged it. If BARRA2 has republished a
+variable since, the output names the new version although the cached data is older. In the run summary, `skipped` files
+are the ones that came from the cache.
+
+To be sure the data matches the recorded version, or to pick up a new one, delete the site's files from the cache folder
+and run again, or use a new cache folder.
+
 ### Interrupted downloads
 
 A download is written under a temporary `.part` name and renamed when complete, and an empty response is reported as a
@@ -571,7 +582,7 @@ Distance units,km
 Time zone,UTC
 Time stamp,"instantaneous at the stamp; time-mean variables (pr, rsds) are stamped mid-step"
 Dataset versions,"v20231001, v20240516"
-Downloaded,2026-12-26
+Merged,2026-12-26
 Created by,barra2-dl 0.8.0
 License,"CC BY 4.0, Bureau of Meteorology"
 References,http://www.bom.gov.au/research/publications/researchreports/BRR-067.pdf

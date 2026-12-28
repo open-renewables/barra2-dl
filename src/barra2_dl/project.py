@@ -236,7 +236,8 @@ class SiteResult:
         inputs: The site and its effective settings, as written to the summary.
         started: When the run began, UTC.
         finished: When it ended, UTC.
-        variable_versions: The dataset version of each variable.
+        variable_versions: The dataset version of each variable that BARRA2 served at the time of this run. A file that
+            was already in the cache (skipped in files) may hold an earlier one.
         nodes: The requested and actual node for each node used, with its distance and altitude.
     """
 
@@ -269,7 +270,8 @@ class SiteData:
         inputs: The site and its effective settings.
         started: When the run began, UTC.
         finished: When it ended, UTC.
-        variable_versions: The dataset version of each variable.
+        variable_versions: The dataset version of each variable that BARRA2 served at the time of this run. A file that
+            was already in the cache (skipped in files) may hold an earlier one.
         nodes: The requested and actual node for each node used, with its distance and altitude.
     """
 
