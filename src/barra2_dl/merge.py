@@ -105,9 +105,9 @@ def merge_csvs_to_df(
     """Function to merge csv files iteratively from a folder based on filename wildcard.
 
     Uses outer join based on index_for_join. If filename wildcard is omitted all csv files in the folder will be merged.
-    Fixed-field files (with '_fx_' in the name, such as the automatic orog download) are skipped, because they hold one
-    value with a dummy 1970 time rather than a time series; read them with read_fixed_fields.
-    If the files hold more than one node, all of them are merged and a warning is logged.
+    Fixed-field files (with '_fx_' in the name, such as the automatic orog and sftlf downloads) are skipped, because
+    they hold one value with a dummy 1970 time rather than a time series; read them with read_fixed_fields. If the files
+    hold more than one node, all of them are merged and a warning is logged.
 
     A pattern matches every such file in the folder, including the months and variables of earlier downloads. Give
     filenames to merge only the files you asked for.
@@ -191,6 +191,7 @@ def to_dataset(
     orog: float | None = None,
     node_selection: str = 'nearest',
     versions: dict[str, str] | None = None,
+    sftlf: float | None = None,
 ) -> xr.Dataset:
     """Convert a merged (and optionally converted) point DataFrame to a CF-style xarray Dataset.
 
@@ -211,6 +212,8 @@ def to_dataset(
         node_selection (str): How the node was chosen, recorded as an attribute. Default 'nearest'.
         versions (dict[str, str] | None): Dataset version of each variable, e.g. from
             download.resolve_variable_versions. Recorded as attributes; 'latest' where unknown.
+        sftlf (float | None): Percentage of the node's grid cell that is land, e.g. from read_fixed_fields. Written as
+            an attribute.
 
     Returns:
         xr.Dataset: Ready for to_netcdf().
@@ -242,9 +245,10 @@ def to_dataset(
         name = _variable_name(column)
         series[name] = _clean(pd.Series(df[column].to_numpy(dtype=float), index=times))
         units[name] = _unit(column)
-    return _build_dataset(
+    ds = _build_dataset(
         series, units, (float(lat), float(lon)), (domain, freq), requested, orog, node_selection, versions
     )
+    return _with_land_fraction(ds, sftlf)
 
 
 def merge_netcdf_to_dataset(
@@ -262,6 +266,8 @@ def merge_netcdf_to_dataset(
     node_mean: bool = False,
     polygon: Polygon | None = None,
     filenames: Sequence[str] | None = None,
+    sftlf: float | None = None,
+    sftlf_pattern: str | None = None,
 ) -> xr.Dataset:
     """Merge downloaded netCDF4 files straight into a CF-style xarray Dataset, without a DataFrame.
 
@@ -280,15 +286,15 @@ def merge_netcdf_to_dataset(
     weighted-mean ua and va (a vector mean), and the averaged ua and va are written too. The averaged speed is
     therefore not hypot(ua, va), which would be lower where the nodes' winds differ in direction. cell_methods says
     which mean each variable is. The four node series are written beside the average as `<name>_node` variables on a
-    node dimension, with node_lat, node_lon, node_distance (km), node_weight and, if fixed_pattern is given, node_orog
-    coordinates. lat and lon are the requested site.
+    node dimension, with node_lat, node_lon, node_distance (km), node_weight and, if their patterns are given, node_orog
+    and node_sftlf coordinates. lat and lon are the requested site.
 
     node_selection='nodes' keeps the chosen nodes only, each matched to a node of the response by its exact latitude and
     longitude (a name that is not a node raises). The layout is that of average4: the `<name>_node` variables on a node
     dimension, in the order of nodes, with node_lat, node_lon, node_distance (km, from the requested site) and, if
-    fixed_pattern is given, node_orog. The mean is opt-in: with node_mean the inverse-distance weighted mean of the
-    chosen nodes is written as for average4, with node_weight; without it there are no mean variables and no weights.
-    lat and lon are the requested site.
+    fixed_pattern and sftlf_pattern are given, node_orog and node_sftlf. The mean is opt-in: with node_mean the
+    inverse-distance weighted mean of the chosen nodes is written as for average4, with node_weight; without it there
+    are no mean variables and no weights. lat and lon are the requested site.
 
     node_selection='area' with a polygon keeps the grid of the area but uses only the nodes whose cell overlaps the
     boundary (or, for a boundary smaller than one grid spacing, the one node whose cell holds its centroid): every data
@@ -299,7 +305,8 @@ def merge_netcdf_to_dataset(
     and va are weighted means, direction is taken from them.
 
     node_selection='area' keeps every node: lat and lon are dimensions, the variables are (time[, height], lat, lon),
-    and orog, if fixed_pattern is given, is a (lat, lon) variable. There is no requested site.
+    and orog and sftlf, if fixed_pattern and sftlf_pattern are given, are (lat, lon) variables. There is no requested
+    site.
 
     Args:
         filein_folder (str): Folder holding the downloaded files, e.g. the cache folder.
@@ -319,6 +326,11 @@ def merge_netcdf_to_dataset(
         polygon (Polygon | None): For node_selection='area', the boundary that selects the nodes. Default None.
         filenames (Sequence[str] | None): Merge exactly these files of the folder, whatever their names, instead of
             those that match filename_pattern. Leave out fixed-field files. Default None.
+        sftlf (float | None): Percentage of the node's grid cell that is land, for the nearest node. Written as an
+            attribute.
+        sftlf_pattern (str | None): As fixed_pattern, for the downloaded sftlf grid. The land fraction is written as the
+            node_sftlf coordinate for average4 and nodes, and as a (lat, lon) variable for an area. No mean is made of
+            it.
 
     Returns:
         xr.Dataset: Ready for to_netcdf().
@@ -333,9 +345,11 @@ def merge_netcdf_to_dataset(
         raise ValueError(f'node_selection <{node_selection}> must be one of {", ".join(BARRA2_NODE_SELECTIONS)}.')
     if polygon is not None and node_selection != 'area':
         raise ValueError(f'A polygon selects the nodes of an area, not of node_selection <{node_selection}>.')
+    land = _read_fixed_grid(filein_folder, sftlf_pattern)
     if node_selection == 'area':
         grids, units = _read_grids(_data_files(filein_folder, filename_pattern, node_selection, filenames))
         area = _area_dataset(grids, units, _read_fixed_grid(filein_folder, fixed_pattern), (domain, freq), versions)
+        area = _with_land_fraction(area, land)
         if polygon is None:
             if node_mean:
                 raise ValueError('node_mean for an area needs a polygon, to say which nodes and what weights.')
@@ -346,12 +360,14 @@ def merge_netcdf_to_dataset(
         raise ValueError('node_selection <nodes> needs nodes, the exact latitude and longitude of each chosen node.')
     files = _data_files(filein_folder, filename_pattern, node_selection, filenames)
     if node_selection == 'nearest':
-        return _nearest_dataset(files, (domain, freq), site, orog, versions)
+        return _with_land_fraction(_nearest_dataset(files, (domain, freq), site, orog, versions), sftlf)
     grids, units = _read_grids(files)
     fixed = _read_fixed_grid(filein_folder, fixed_pattern)
     if node_selection == 'nodes':
-        return _nodes_dataset(grids, units, fixed, (domain, freq), site, (list(nodes or []), node_mean), versions)
-    return _average4_dataset(grids, units, fixed, (domain, freq), site, versions)
+        ds = _nodes_dataset(grids, units, fixed, (domain, freq), site, (list(nodes or []), node_mean), versions)
+    else:
+        ds = _average4_dataset(grids, units, fixed, (domain, freq), site, versions)
+    return _with_land_fraction(ds, land)
 
 
 def dataset_to_frames(ds: xr.Dataset) -> dict[str, pd.DataFrame]:
@@ -427,6 +443,7 @@ def write_df_csv(
     requested: LatLonPoint,
     orog: float | None = None,
     versions: dict[str, str] | None = None,
+    sftlf: float | None = None,
 ) -> Path:
     """Write a csv-route DataFrame, as it is, under the same metadata header that write_csv gives.
 
@@ -443,6 +460,7 @@ def write_df_csv(
         orog (float | None): Node altitude in m, e.g. from read_fixed_fields. Empty in the header if None.
         versions (dict[str, str] | None): Dataset version of each variable, e.g. from
             download.resolve_variable_versions. 'latest' where unknown.
+        sftlf (float | None): Percentage of the node's grid cell that is land. Empty in the header if None.
 
     Returns:
         Path: The file written.
@@ -450,7 +468,7 @@ def write_df_csv(
     Raises:
         ValueError: If the frame has no time column or no rows, or holds more than one node.
     """
-    ds = to_dataset(df, domain=domain, freq=freq, requested=requested, orog=orog, versions=versions)
+    ds = to_dataset(df, domain=domain, freq=freq, requested=requested, orog=orog, versions=versions, sftlf=sftlf)
     return _write_frame(Path(path), df, _csv_header(ds, 'nearest'))
 
 
@@ -767,7 +785,7 @@ def _read_grids(files: list[Path]) -> tuple[dict[str, xr.DataArray], dict[str, s
 
 
 def _read_fixed_grid(folder: str, pattern: str | None) -> xr.DataArray | None:
-    """Read the orog (lat, lon) grid from the first fixed-field file matching the pattern, if there is a pattern."""
+    """Read a fixed field's (lat, lon) grid from the first file matching the pattern, if there is a pattern."""
     if pattern is None:
         return None
     files = sorted(Path(folder).glob(pattern))
@@ -778,6 +796,19 @@ def _read_fixed_grid(folder: str, pattern: str | None) -> xr.DataArray | None:
         if len(names) != 1:
             raise ValueError(f'Expected one (lat, lon) data variable in <{files[0].name}>, found {len(names)}.')
         return ds[names[0]].load().reset_coords(drop=True).astype(float).sortby('lat').sortby('lon').drop_attrs()
+
+
+def _with_land_fraction(ds: xr.Dataset, land: xr.DataArray | float | None) -> xr.Dataset:
+    """Record sftlf, if there is one: a grid on the nodes or cells of the Dataset, or the value of its one node."""
+    if land is None:
+        return ds
+    attrs = {'units': '%', 'standard_name': 'land_area_fraction', 'barra2_name': 'sftlf'}
+    if not isinstance(land, xr.DataArray):
+        return ds.assign_attrs(sftlf=float(land), sftlf_units='%')
+    if 'node' in ds.dims:
+        at_nodes = land.sel(lat=ds['node_lat'], lon=ds['node_lon'], method='nearest')
+        return ds.assign_coords(node_sftlf=('node', at_nodes.to_numpy(), attrs))
+    return ds.assign(sftlf=land.assign_attrs(attrs))
 
 
 def _node_series(grids: dict[str, xr.DataArray], lat_index: int, lon_index: int) -> dict[str, pd.Series]:
@@ -1180,11 +1211,12 @@ def _csv_header(ds: xr.Dataset, frame_name: str) -> list[tuple[str, str]]:
     requested = (float(ds['requested_lat']), float(ds['requested_lon']))
     if node is None:
         lat, lon = float(ds['lat']), float(ds['lon'])
-        orog = ds.attrs.get('orog')
+        orog, sftlf = ds.attrs.get('orog'), ds.attrs.get('sftlf')
         distance = float(distance_km(*requested, lat, lon)) if frame_name == 'nearest' else None
     else:
         lat, lon = float(ds['node_lat'][node]), float(ds['node_lon'][node])
         orog = float(ds['node_orog'][node]) if 'node_orog' in ds else None
+        sftlf = float(ds['node_sftlf'][node]) if 'node_sftlf' in ds else None
         distance = float(ds['node_distance'][node])
     rows = [
         ('File', 'barra2-dl output'),
@@ -1196,6 +1228,8 @@ def _csv_header(ds: xr.Dataset, frame_name: str) -> list[tuple[str, str]]:
         ('Longitude', lon),
         ('Elevation', orog),
         ('Elevation units', 'm'),
+        ('Land fraction', sftlf),
+        ('Land fraction units', '%'),
         ('Requested latitude', requested[0]),
         ('Requested longitude', requested[1]),
         ('Distance to node', distance),
@@ -1224,11 +1258,13 @@ def _csv_text(value: object) -> str:
 
 
 def _node_line(ds: xr.Dataset, node: int) -> str:
-    """Describe one node of the four-node average: its position, distance, weight and altitude."""
+    """Describe one node of the four-node average: its position, distance, weight, altitude and land fraction."""
     orog = f'{float(ds["node_orog"][node])!r}' if 'node_orog' in ds else ''
+    sftlf = f'{float(ds["node_sftlf"][node])!r}' if 'node_sftlf' in ds else ''
     return (
         f'lat {float(ds["node_lat"][node])!r}; lon {float(ds["node_lon"][node])!r}; '
-        f'distance {float(ds["node_distance"][node])!r} km; weight {float(ds["node_weight"][node])!r}; orog {orog} m'
+        f'distance {float(ds["node_distance"][node])!r} km; weight {float(ds["node_weight"][node])!r}; orog {orog} m; '
+        f'land {sftlf} %'
     )
 
 

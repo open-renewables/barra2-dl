@@ -198,11 +198,11 @@ def test_read_fixed_fields_returns_each_value(tmp_path: Path) -> None:
 
 
 def test_read_fixed_fields_reads_netcdf_files() -> None:
-    """An orog netCDF file gives the same field name and value as its csv twin."""
+    """The orog and sftlf netCDF files give the same field names and values as their csv twins."""
     from_nc = read_fixed_fields(str(DATA), 'fixture_AUS-11_fx_*.nc')
     from_csv = read_fixed_fields(str(DATA), 'fixture_AUS-11_fx_*.csv')
 
-    assert list(from_nc) == ['orog[unit="m"]']
+    assert list(from_nc) == ['orog[unit="m"]', 'sftlf[unit="%"]']
     assert from_nc == pytest.approx(from_csv)
 
 
@@ -393,6 +393,16 @@ def test_to_dataset_versions_follow_aliases_and_default_to_latest() -> None:
     assert ds['ua'].attrs['barra2_version'] == 'v20231001'
     assert 'barra2_version' not in ds['tas'].attrs
     assert ds.attrs['barra2_version'] == 'v20231001'
+
+
+def test_to_dataset_records_the_land_fraction() -> None:
+    """Sftlf is written as an attribute with its units, and left out without a value."""
+    df = _converted_fixtures()
+
+    ds = to_dataset(df, domain='AUS-11', freq='1hr', requested=SITE, sftlf=62.5)
+
+    assert (ds.attrs['sftlf'], ds.attrs['sftlf_units']) == (62.5, '%')
+    assert not {'sftlf', 'sftlf_units'} & set(to_dataset(df, domain='AUS-11', freq='1hr', requested=SITE).attrs)
 
 
 def test_to_dataset_omits_orog_when_unknown() -> None:
@@ -862,6 +872,86 @@ def test_merge_netcdf_to_dataset_fixed_file_that_is_not_a_grid() -> None:
 
 # region merge_netcdf_to_dataset (nodes)
 # the grid fixtures hold the 3 x 3 nodes at lat -23.65, -23.54, -23.43 and lon 133.25, 133.36, 133.47
+@pytest.fixture
+def land_folder(tmp_path: Path) -> Path:
+    """The bounding-box fixtures under each selection's names, with a land fraction that differs at every node."""
+    for file in DATA.glob('grid_*.nc'):
+        for tag in ('average4', 'nodes', 'area'):
+            shutil.copy(file, tmp_path / file.name.replace('average4', tag))
+    with xr.open_dataset(DATA / 'grid_AUS-11_fx_average4_sftlf.nc') as source:
+        grid = source.load()
+    grid['sftlf'] = grid['sftlf'].copy(data=np.arange(9, dtype='float32').reshape(grid['sftlf'].shape) * 10)
+    grid.to_netcdf(tmp_path / 'grid_AUS-11_fx_average4_sftlf.nc')
+    return tmp_path
+
+
+def _with_land(folder: Path, selection: str, **kwargs: Any) -> xr.Dataset:
+    """The bounding-box fixtures merged for a node selection, with the land fraction grid."""
+    return merge_netcdf_to_dataset(
+        str(folder),
+        f'grid_AUS-11_1hr_{selection}_*.nc',
+        domain='AUS-11',
+        freq='1hr',
+        node_selection=selection,
+        sftlf_pattern='grid_AUS-11_fx_average4_sftlf.nc',
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize('selection', ['average4', 'nodes'])
+def test_merge_netcdf_to_dataset_sftlf_is_the_value_of_each_node(selection: str, land_folder: Path) -> None:
+    """With the sftlf grid, node_sftlf holds the land percentage of each node's own cell, and no average is made."""
+    nodes = {'nodes': [LatLonPoint(-23.54, 133.47), LatLonPoint(-23.65, 133.36)]} if selection == 'nodes' else {}
+
+    ds = _with_land(land_folder, selection, requested=GRID_SITE, **nodes)
+
+    with xr.open_dataset(land_folder / 'grid_AUS-11_fx_average4_sftlf.nc') as source:
+        grid = source['sftlf'].load()
+    expected = [
+        float(grid.sel(lat=lat, lon=lon, method='nearest'))
+        for lat, lon in zip(ds['node_lat'].to_numpy(), ds['node_lon'].to_numpy(), strict=True)
+    ]
+    assert ds['node_sftlf'].to_numpy().tolist() == expected
+    assert len(set(expected)) == len(expected)
+    assert ds['node_sftlf'].attrs == {'units': '%', 'standard_name': 'land_area_fraction', 'barra2_name': 'sftlf'}
+    assert 'sftlf' not in ds.attrs
+
+
+def test_merge_netcdf_to_dataset_sftlf_leaves_the_average_unchanged(land_folder: Path) -> None:
+    """The land fraction is recorded only: every other value is what it is without it."""
+    ds = _with_land(land_folder, 'average4', requested=GRID_SITE)
+
+    xr.testing.assert_equal(ds.drop_vars('node_sftlf'), _average4())
+
+
+def test_merge_netcdf_to_dataset_area_sftlf_is_a_grid_variable(land_folder: Path) -> None:
+    """With the sftlf grid, sftlf is a (lat, lon) variable in percent."""
+    ds = _with_land(land_folder, 'area')
+
+    assert ds['sftlf'].dims == ('lat', 'lon')
+    assert (ds['sftlf'].attrs['units'], ds['sftlf'].attrs['standard_name']) == ('%', 'land_area_fraction')
+    assert sorted(ds['sftlf'].to_numpy().ravel()) == [10.0 * k for k in range(9)]
+
+
+def test_merge_netcdf_to_dataset_polygon_masks_the_sftlf_grid_too(land_folder: Path) -> None:
+    """Nodes outside the boundary have no land fraction, as they have no altitude."""
+    ds = _with_land(land_folder, 'area', polygon=read_polygon(DATA / 'boundary_two_cells.geojson'))
+
+    assert int(ds['sftlf'].notnull().sum()) == 2
+
+
+def test_write_csv_node_files_have_their_own_land_fraction(land_folder: Path, tmp_path: Path) -> None:
+    """Each node file has its node's land fraction; the average has none of its own and lists it per node."""
+    ds = _with_land(land_folder, 'average4', requested=GRID_SITE)
+
+    average, *nodes = [read_csv(path)[1] for path in write_csv(ds, tmp_path, 'site')]
+
+    assert average['Land fraction'] == ''
+    for k, header in enumerate(nodes):
+        assert float(header['Land fraction']) == float(ds['node_sftlf'][k])
+        assert average[f'Node {k + 1}'].endswith(f'land {float(ds["node_sftlf"][k])!r} %')
+
+
 SURROUNDING = [
     LatLonPoint(-23.65, 133.36),
     LatLonPoint(-23.65, 133.47),
@@ -1485,6 +1575,8 @@ def test_write_csv_nearest_header_values_come_from_the_dataset(tmp_path: Path) -
         'Longitude',
         'Elevation',
         'Elevation units',
+        'Land fraction',
+        'Land fraction units',
         'Requested latitude',
         'Requested longitude',
         'Distance to node',
@@ -1513,7 +1605,7 @@ def test_write_csv_nearest_header_values_come_from_the_dataset(tmp_path: Path) -
     assert header['Merged'] == ds.attrs['merged']
     assert header['Created by'].startswith('barra2-dl ')
     assert (header['License'], header['References']) == (ds.attrs['license'], ds.attrs['references'])
-    assert header['Header lines'] == '22'
+    assert header['Header lines'] == '24'
 
 
 def test_write_csv_average_and_node_files_have_their_own_positions(tmp_path: Path) -> None:
@@ -1527,7 +1619,7 @@ def test_write_csv_average_and_node_files_have_their_own_positions(tmp_path: Pat
     assert float(average['Latitude']) == float(ds['lat']) == GRID_SITE.lat
     assert float(average['Elevation']) == float(ds.attrs['orog'])
     assert average['Distance to node'] == ''
-    assert average['Header lines'] == '26'
+    assert average['Header lines'] == '28'
     assert [key for key in average if key.startswith('Node ') and key != 'Node selection'] == [
         'Node 1',
         'Node 2',
@@ -1541,11 +1633,11 @@ def test_write_csv_average_and_node_files_have_their_own_positions(tmp_path: Pat
         )
         assert float(header['Elevation']) == float(ds['node_orog'][k])
         assert float(header['Distance to node']) == float(ds['node_distance'][k])
-        assert (header['Requested latitude'], header['Header lines']) == (average['Requested latitude'], '22')
+        assert (header['Requested latitude'], header['Header lines']) == (average['Requested latitude'], '24')
         assert not any(key.startswith('Node ') and key != 'Node selection' for key in header)
         node_line = average[f'Node {k + 1}']
         assert node_line.startswith(f'lat {float(ds["node_lat"][k])!r}; lon {float(ds["node_lon"][k])!r}; distance ')
-        assert f'weight {float(ds["node_weight"][k])!r}; orog {float(ds["node_orog"][k])!r} m' in node_line
+        assert f'weight {float(ds["node_weight"][k])!r}; orog {float(ds["node_orog"][k])!r} m; land  %' in node_line
 
 
 def test_write_csv_unknown_values_are_empty_and_the_layout_is_stable(tmp_path: Path) -> None:
@@ -1557,7 +1649,8 @@ def test_write_csv_unknown_values_are_empty_and_the_layout_is_stable(tmp_path: P
 
     assert list(header_without) == list(header_with)
     assert header_without['Elevation'] == ''
-    assert 'orog  m' in header_without['Node 1']
+    assert 'orog  m; land  %' in header_without['Node 1']
+    assert (header_without['Land fraction'], header_without['Land fraction units']) == ('', '%')
 
 
 def test_write_csv_header_lines_skips_to_the_frame_in_plain_pandas(tmp_path: Path) -> None:
@@ -1631,7 +1724,17 @@ def test_write_df_csv_has_the_header_the_netcdf_route_gives(tmp_path: Path) -> N
     (netcdf_path,) = write_csv(_nearest(), tmp_path, 'b')
 
     assert read_csv(path)[1] == read_csv(netcdf_path)[1]
-    assert read_csv(path)[1]['Header lines'] == '22'
+    assert read_csv(path)[1]['Header lines'] == '24'
+
+
+def test_write_df_csv_records_the_land_fraction(tmp_path: Path) -> None:
+    """The land fraction given is written in the header, in percent."""
+    path = write_df_csv(
+        _converted_fixtures(), tmp_path / 'a.csv', domain='AUS-11', freq='1hr', requested=SITE, sftlf=62.5
+    )
+
+    header = read_csv(path)[1]
+    assert (header['Land fraction'], header['Land fraction units']) == ('62.5', '%')
 
 
 def test_write_df_csv_writes_the_frame_unchanged(tmp_path: Path) -> None:
@@ -1643,7 +1746,7 @@ def test_write_df_csv_writes_the_frame_unchanged(tmp_path: Path) -> None:
 
     pd.testing.assert_frame_equal(frame, df)
     assert 'tas[unit="degC"]' in frame.columns
-    assert header['Elevation'] == ''
+    assert (header['Elevation'], header['Land fraction']) == ('', '')
     assert header['Dataset versions'] == 'latest'
 
 

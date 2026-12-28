@@ -92,8 +92,9 @@ files a run would download and which are already cached, without any request.
 
 **Run summary.** `<name>_run_summary.json` is written beside the output for every outcome. It holds the inputs, the
 package and dataset versions, the result of every file (downloaded, skipped, failed or cancelled, with the status code and
-attempts), the missing months, the months not published yet, the outputs, and for each node the requested and actual position, distance and `orog`
-(and, for `average4` and `nodes`, its number, which matches the `node<k>` file name, and its weight).
+attempts), the missing months, the months not published yet, the outputs, and for each node the requested and actual
+position, distance, altitude (`orog`) and land fraction (`sftlf`, in percent; and, for `average4` and `nodes`, its
+number, which matches the `node<k>` file name, and its weight).
 
 **Dates BARRA2 doesn't have.** BARRA2 starts in January 1979 and runs to about 3 to 4 months ago. A run looks up the
 published months once per site, unless everything is already cached, and doesn't request the others. They are listed in
@@ -164,7 +165,7 @@ output file, use [`fetch_site`](#data-in-memory).
 
 `run_site` chains these steps for you. Call them yourself for full control:
 
-1. **Download** one file per variable per month, plus the node altitude, into a cache folder.
+1. **Download** one file per variable per month, plus the node altitude and land fraction, into a cache folder.
 2. **Merge** the cached files into one pandas DataFrame.
 3. **Convert** the wind components to speed and direction, and optionally the units.
 4. **Output** the result as the DataFrame itself, as csv, or as netCDF.
@@ -213,8 +214,9 @@ df = barra2_dl.convert.convert_units(df)  # optional: K to degC, Pa to hPa, prec
 - Data comes from the grid node nearest the point; see [Choosing the nodes](#choosing-the-nodes) for the alternatives.
 - Variable names are checked before anything is downloaded. A name that isn't available raises a `ValueError` that lists
   close matches.
-- The node altitude (`orog`) is downloaded with every point. It is one value, not a time series, so it isn't merged:
-  read it with `merge.read_fixed_fields(cache_dir, 'Demo_AUS-11_fx_*.csv')`.
+- The node altitude (`orog`, m) and land fraction (`sftlf`, the percentage of the grid cell that is land) are downloaded
+  with every point. Each is one value, not a time series, so it isn't merged: read them with
+  `merge.read_fixed_fields(cache_dir, 'Demo_AUS-11_fx_*.csv')`.
 - Whole calendar months are downloaded, so these functions give you every day of the first and last month. A project
   file, the command line and the GUI cut the output to your `start` and `end` dates.
 - The pattern in `merge_csvs_to_df` matches every cached file of `Demo`, including months and variables you downloaded
@@ -269,14 +271,15 @@ df.set_index('time')['v100m[unit="m s-1"]'].resample('MS').mean()
 ### Output 2: csv
 
 This is the format for spreadsheets and most wind analysis software. `merge.write_df_csv` writes the DataFrame under a
-[metadata header](#csv-metadata-header) (the node, elevation, requested point and dataset versions):
+[metadata header](#csv-metadata-header) (the node, elevation, land fraction, requested point and dataset versions):
 
 ```python
 versions = barra2_dl.download.resolve_variable_versions(variables, domain='AUS-11', freq='1hr')
-orog = barra2_dl.merge.read_fixed_fields(cache_dir, 'Demo_AUS-11_fx_orog.csv')['orog[unit="m"]']
+fixed = barra2_dl.merge.read_fixed_fields(cache_dir, 'Demo_AUS-11_fx_*.csv')
+orog, sftlf = fixed['orog[unit="m"]'], fixed['sftlf[unit="%"]']
 barra2_dl.merge.write_df_csv(
     df, 'Demo_AUS-11_1hr_nearest_converted_20230101_20230331.csv',
-    domain='AUS-11', freq='1hr', requested=point, orog=orog, versions=versions,
+    domain='AUS-11', freq='1hr', requested=point, orog=orog, sftlf=sftlf, versions=versions,
 )
 ```
 
@@ -303,9 +306,11 @@ print([result.filename for result in results if result.status == 'failed'])  # i
 # which dataset version 'latest' was, per variable (a few small requests)
 versions = barra2_dl.download.resolve_variable_versions(variables, domain='AUS-11', freq='1hr')
 
-orog = barra2_dl.merge.read_fixed_fields(str(cache_dir), 'Demo_AUS-11_fx_*.nc')['orog[unit="m"]']
+fixed = barra2_dl.merge.read_fixed_fields(str(cache_dir), 'Demo_AUS-11_fx_*.nc')
+orog, sftlf = fixed['orog[unit="m"]'], fixed['sftlf[unit="%"]']
 ds = barra2_dl.merge.merge_netcdf_to_dataset(
-    str(cache_dir), 'Demo_AUS-11_1hr_*.nc', domain='AUS-11', freq='1hr', requested=point, orog=orog, versions=versions
+    str(cache_dir), 'Demo_AUS-11_1hr_*.nc', domain='AUS-11', freq='1hr', requested=point,
+    orog=orog, sftlf=sftlf, versions=versions,
 )
 ds.to_netcdf('Demo_AUS-11_1hr_nearest_20230101_20230331.nc')
 ```
@@ -320,7 +325,7 @@ See `example_barra2_dl_netcdf.py`.
 into the same Dataset, so you don't need to download again:
 
 ```python
-ds = barra2_dl.merge.to_dataset(df, domain='AUS-11', freq='1hr', requested=point, orog=orog)
+ds = barra2_dl.merge.to_dataset(df, domain='AUS-11', freq='1hr', requested=point, orog=orog, sftlf=sftlf)
 ```
 
 Here the units are those in the DataFrame, so a frame passed through `convert_units` gives `degC` and `hPa`.
@@ -334,11 +339,11 @@ Here the units are those in the DataFrame, so a frame passed through `convert_un
   and cell methods as attributes.
 - `lat` and `lon` are the BARRA2 node; `requested_lat` and `requested_lon` are the site you asked for.
 - Global attributes record the domain, frequency, node selection, the BARRA2 dataset version and the merge date,
-  the node altitude (`orog`), the barra2-dl version, the licence and a reference. The dataset version is not
-  pinned: THREDDS serves only the latest, so `barra2_version` records the version that `latest` resolved to when
-  the files were merged (for example `v20240516`), per variable and overall, and `merged` says when. Without
-  `versions` it reads `latest`. Files already in the cache may be older: see
-  [New dataset versions](#new-dataset-versions).
+  the node altitude (`orog`) and land fraction (`sftlf`), the barra2-dl version, the licence and a reference. The
+  dataset version is not pinned: THREDDS serves only the latest, so `barra2_version` records the version that `latest`
+  resolved to when the files were merged (for example `v20240516`), per variable and overall, and `merged` says when.
+  Without `versions` it reads `latest`. Files already in the cache may be older: see [New dataset
+  versions](#new-dataset-versions).
 
 ## Choosing the nodes
 
@@ -367,6 +372,7 @@ print([result.filename for result in results if result.status == 'failed'])  # i
 ds = barra2_dl.merge.merge_netcdf_to_dataset(
     str(cache_dir), 'Demo_AUS-11_1hr_*.nc', domain='AUS-11', freq='1hr', requested=point,
     node_selection='average4', fixed_pattern='Demo_AUS-11_fx_average4_orog.nc',
+    sftlf_pattern='Demo_AUS-11_fx_average4_sftlf.nc',
 )
 ds.to_netcdf('Demo_AUS-11_1hr_average4_20230101_20230331.nc')
 ```
@@ -395,8 +401,13 @@ uses for buoy winds, and what Copernicus Marine recommends when both speed and d
 
 **The four node series** are written beside the average. In the netCDF each averaged variable has a `<name>_node`
 twin on a `node` dimension (size 4), with `node_lat`, `node_lon`, `node_distance` (km), `node_weight` and, with
-`fixed_pattern`, `node_orog` as coordinates. `lat` and `lon` are the point you asked for, and the `orog` attribute is the
-weighted mean. Comparing the node series shows which node best represents the point.
+`fixed_pattern` and `sftlf_pattern`, `node_orog` and `node_sftlf` as coordinates. `lat` and `lon` are the point you
+asked for, and the `orog` attribute is the weighted mean. Comparing the node series shows which node best represents the
+point.
+
+**Coastal sites.** The four nodes may be a mix of land and sea, whose winds and temperatures differ. barra2-dl averages
+all four and doesn't leave any out: check `node_sftlf` (0 is all sea, 100 all land), and choose the nodes yourself if
+the mix doesn't suit the site.
 
 **csv output.** `dataset_to_frames(ds)` returns a DataFrame for the average (key `average4`) and one for each node
 (`node1` to `node4`), with the same columns as the csv route. `write_csv` writes each to its own file, with a
@@ -462,21 +473,22 @@ print([result.filename for result in results if result.status == 'failed'])  # i
 
 ds = barra2_dl.merge.merge_netcdf_to_dataset(
     str(cache_dir), 'Farm_AUS-11_1hr_*.nc', domain='AUS-11', freq='1hr', node_selection='area',
-    fixed_pattern='Farm_AUS-11_fx_area_*orog.nc',
+    fixed_pattern='Farm_AUS-11_fx_area_*orog.nc', sftlf_pattern='Farm_AUS-11_fx_area_*sftlf.nc',
 )
 ds.to_netcdf('Farm_AUS-11_1hr_area_20230101_20230331.nc')
 ```
 
 The Dataset keeps every node of the box: `lat` and `lon` are dimensions, so the variables are
-`(time, height, lat, lon)` and orog is a `(lat, lon)` variable. The server returns the nodes whose grid cell overlaps the
-box, so the edge nodes can sit just outside it. An area can't be written as csv.
+`(time, height, lat, lon)` and `orog` and `sftlf` are `(lat, lon)` variables. The server returns the nodes whose grid
+cell overlaps the box, so the edge nodes can sit just outside it. An area can't be written as csv.
 
 **Sharing a cache folder.** Point, `average4`, `nodes` and `area` files are named differently (`average4`, `nodes` or `area` and the box
 are in the name), so they can share a cache folder. `merge_netcdf_to_dataset` picks only the files of the node
 selection you ask for, so a pattern such as `Demo_AUS-11_1hr_*.nc` doesn't mix selections. It does match other dates,
 variables and boxes with the same prefix: see
-[Merging only the files you asked for](#merging-only-the-files-you-asked-for). For the nearest node, read the node
-altitude from its exact name (`Demo_AUS-11_fx_orog.nc`), because `read_fixed_fields` reads every file the pattern matches.
+[Merging only the files you asked for](#merging-only-the-files-you-asked-for). For the nearest node, read the
+fixed fields by their exact names (such as `Demo_AUS-11_fx_orog.nc`) if other selections share the prefix, because
+`read_fixed_fields` reads every file the pattern matches.
 
 ## Site boundary
 
@@ -581,6 +593,8 @@ Latitude,-23.54
 Longitude,133.36
 Elevation,747.6107
 Elevation units,m
+Land fraction,100.0
+Land fraction units,%
 Requested latitude,-23.5527472
 Requested longitude,133.3961111
 Distance to node,3.944513246971177
@@ -592,15 +606,16 @@ Merged,2026-12-26
 Created by,barra2-dl 0.8.0
 License,"CC BY 4.0, Bureau of Meteorology"
 References,http://www.bom.gov.au/research/publications/researchreports/BRR-067.pdf
-Header lines,22
+Header lines,24
 
 time,station,latitude[unit="degrees_north"],longitude[unit="degrees_east"],...
 ```
 
 Latitude and longitude are decimal degrees (south and west negative). Every key is always present, empty when unknown
-(for example `Elevation` when no orog file was supplied). For the four-node average the file also has `Node 1` to
-`Node 4` lines (position, distance, weight and altitude of each node), `Header lines` is 26, and each node's own file
-holds that node's position, distance and altitude.
+(for example `Elevation` when no orog file was supplied, and `Land fraction` in the four-node average's own file). For
+the four-node average the file also has `Node 1` to `Node 4` lines (position, distance, weight, altitude and land
+fraction of each node), `Header lines` is 28, and each node's own file holds that node's position, distance, altitude
+and land fraction.
 
 **Reading it.** `merge.read_csv(path)` returns the frame and the header as a dict. In pandas or other software, skip
 the first `Header lines` lines (the count includes the blank line):

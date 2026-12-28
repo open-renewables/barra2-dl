@@ -42,7 +42,7 @@ compares it with the server. A variable name not in it is rejected before downlo
 **Fixed field**:
 A time-invariant variable in the `fx` folder, such as `orog` (model surface altitude) or `sftlf` (land fraction).
 One request per node, cached as `<prefix>_<domain>_fx_<var>.csv` (or `.nc`), and read with `read_fixed_fields` rather than
-merged. `orog` comes with every point download.
+merged. `orog` and `sftlf` come with every download.
 _Avoid_: Static variable
 
 **Preset** (`BARRA2_PRESETS`):
@@ -170,9 +170,10 @@ actual node(s). `project.site_result_to_dict` is its one serialiser.
 _Avoid_: Log (it is data for a reader or an interface, not progress messages)
 
 **Metadata header**:
-The `key,value` block at the top of a csv written by `merge.write_csv` or `merge.write_df_csv`, ending in a blank line: source, node, elevation,
-requested point, time zone, dataset versions and merge date, mirroring the Dataset attributes. `merge.read_csv`
-returns it as a dict. The csv route's merged file has none; its converted file has it.
+The `key,value` block at the top of a csv written by `merge.write_csv` or `merge.write_df_csv`, ending in a blank line:
+source, node, elevation, land fraction, requested point, time zone, dataset versions and merge date, mirroring the
+Dataset attributes. `merge.read_csv` returns it as a dict. The csv route's merged file has none; its converted file has
+it.
 _Avoid_: Header row (that is the column names)
 
 **time_mean**:

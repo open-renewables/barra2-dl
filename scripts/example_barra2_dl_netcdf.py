@@ -86,7 +86,8 @@ print(barra2_vars)
 #%% md
 # ## Download point data
 # Use point_data_urlfilenames and download_multithread to download the desired variables into the target cache folder,
-# as netCDF4 files (fileout_type='netcdf4'). The node altitude (orog) is downloaded too, once per node.
+# as netCDF4 files (fileout_type='netcdf4'). The node altitude (orog) and land fraction (sftlf) are
+# downloaded too, once per node.
 #%%
 urlfilenames = barra2_dl.download.point_data_urlfilenames(
     barra2_url = BARRA2_URL,
@@ -115,15 +116,17 @@ print(versions)
 # (such as pr, rsds and wsgsmax, stamped at :30) go on their own time_mean coordinate with time_bnds. Wind speed and direction
 # are derived from the ua and va components and, with them, sit on a height dimension.
 #
-# For "nearest" the node altitude is read separately and passed in. For "average4" the downloaded altitude grid is
-# read at the four nodes, and the Dataset gets a node dimension holding the four node series beside the average. Its
+# For "nearest" the node altitude and land fraction are read separately and passed in. For "average4" the downloaded
+# grids are read at the four nodes, and the Dataset gets a node dimension holding the four node series beside the average. Its
 # wind speed is the weighted mean of the nodes' own speeds, and its direction comes from the weighted-mean components.
 #%%
 fixed_tag = "" if node_selection == "nearest" else f"{node_selection}_"
-fixed_name = f"{fileout_prefix}_{domain}_fx_{fixed_tag}orog.nc"
-node_altitude = None
+orog_name = f"{fileout_prefix}_{domain}_fx_{fixed_tag}orog.nc"
+sftlf_name = f"{fileout_prefix}_{domain}_fx_{fixed_tag}sftlf.nc"
+node_altitude, node_land = None, None
 if node_selection == "nearest":
-    node_altitude = barra2_dl.merge.read_fixed_fields(cache_dir, fixed_name)['orog[unit="m"]']
+    node_altitude = barra2_dl.merge.read_fixed_fields(cache_dir, orog_name)['orog[unit="m"]']
+    node_land = barra2_dl.merge.read_fixed_fields(cache_dir, sftlf_name)['sftlf[unit="%"]']
 ds = barra2_dl.merge.merge_netcdf_to_dataset(
     filein_folder = cache_dir,
     filename_pattern = f'{fileout_prefix}_{domain}_{freq}_*.nc',
@@ -131,9 +134,11 @@ ds = barra2_dl.merge.merge_netcdf_to_dataset(
     freq = freq,
     requested = lat_lon_point,
     orog = node_altitude,
+    sftlf = node_land,
     node_selection = node_selection,
     versions = versions,
-    fixed_pattern = None if node_selection == "nearest" else fixed_name,
+    fixed_pattern = None if node_selection == "nearest" else orog_name,
+    sftlf_pattern = None if node_selection == "nearest" else sftlf_name,
 )
 print(ds)
 #%% md

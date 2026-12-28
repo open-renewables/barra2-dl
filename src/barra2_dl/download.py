@@ -172,7 +172,8 @@ def point_data_urlfilenames(
 
     Every variable is checked against the inventory BARRA2_VARS before any URL is built. Fixed (fx) fields such as
     orog and sftlf have no time axis, so each gets one request, named f'{fileout_prefix}_{domain}_fx_{var}.csv'.
-    The node altitude, orog, is added automatically whenever at least one variable is requested.
+    The node altitude, orog, and land fraction, sftlf, are added automatically whenever at least one variable is
+    requested.
 
     node_selection='average4' makes one small bounding-box request per variable-month around the point, sized from
     BARRA2_GRID_SPACING, only to fetch the real nodes around it. The merge averages the four that surround the point
@@ -209,15 +210,18 @@ def point_data_urlfilenames(
         ...     BARRA2_URL, ['ua10m'], -33.88, 151.18, '2020-01-01', '2020-01-31', 'site',
         ...     domain='AUST-04', freq='20min',
         ... )
-        >>> [name for _, name in pairs]
-        ['site_AUST-04_20min_uas_20200101_20200131.csv', 'site_AUST-04_fx_orog.csv']
+        >>> for _, name in pairs:
+        ...     print(name)
+        site_AUST-04_20min_uas_20200101_20200131.csv
+        site_AUST-04_fx_orog.csv
+        site_AUST-04_fx_sftlf.csv
         >>> 'time_end=2020-01-31T23:59:00Z' in pairs[0][0]
         True
         >>> pairs = point_data_urlfilenames(
         ...     BARRA2_URL, ['ua10m'], -33.88, 151.18, '2020-01-01', '2020-01-31', 'site', node_selection='average4',
         ... )
-        >>> [name for _, name in pairs]
-        ['site_AUS-11_1hr_average4_uas_20200101_20200131.nc', 'site_AUS-11_fx_average4_orog.nc']
+        >>> pairs[0][1], pairs[-1][1]
+        ('site_AUS-11_1hr_average4_uas_20200101_20200131.nc', 'site_AUS-11_fx_average4_sftlf.nc')
         >>> 'north=-33.77&south=-33.99&east=151.29&west=151.07' in pairs[0][0]
         True
     """
@@ -269,7 +273,7 @@ def area_data_urlfilenames(
     has its own cache files:
     f'{fileout_prefix}_{domain}_{freq}_area_n{north}_s{south}_e{east}_w{west}_{var}_{time_start[:10]}_{time_end[:10]}.nc'
 
-    Variables are checked and fixed fields (orog added automatically) handled as in point_data_urlfilenames.
+    Variables are checked and fixed fields (orog and sftlf added automatically) handled as in point_data_urlfilenames.
 
     Args:
         bbox (LatLonBBox): The area, from barra2_dl.mapping.
@@ -296,6 +300,7 @@ def area_data_urlfilenames(
         ...     print(name)
         farm_AUS-11_1hr_area_n-23.4_s-23.7_e133.5_w133.2_ua50m_20200101_20200131.nc
         farm_AUS-11_fx_area_n-23.4_s-23.7_e133.5_w133.2_orog.nc
+        farm_AUS-11_fx_area_n-23.4_s-23.7_e133.5_w133.2_sftlf.nc
     """
     if fileout_type != 'netcdf4':
         raise ValueError(f'An area is a grid and can only be downloaded as netcdf4, not {fileout_type}.')
@@ -332,8 +337,8 @@ def nodes_data_urlfilenames(
     between the chosen ones. The box, at 4 decimals, is in the filename so a different choice has its own cache files:
     f'{fileout_prefix}_{domain}_{freq}_nodes_n{north}_s{south}_e{east}_w{west}_{var}_{time_start[:10]}_{time_end[:10]}.nc'
 
-    Variables are checked and fixed fields (orog added automatically) handled as in point_data_urlfilenames. A grid
-    can't be written as csv, so the download is always netCDF4.
+    Variables are checked and fixed fields (orog and sftlf added automatically) handled as in point_data_urlfilenames. A
+    grid can't be written as csv, so the download is always netCDF4.
 
     Args:
         nodes (Sequence[LatLonPoint]): The exact node latitudes and longitudes, e.g. from mapping.nearest_nodes.
@@ -356,7 +361,7 @@ def nodes_data_urlfilenames(
         >>> nodes = [LatLonPoint(-23.54, 133.36), LatLonPoint(-23.43, 133.36)]
         >>> pairs = nodes_data_urlfilenames(nodes, ['ua50m'], '2020-01-01', '2020-01-31', 'site')
         >>> pairs[-1][1]
-        'site_AUS-11_fx_nodes_n-23.4025_s-23.5675_e133.3875_w133.3325_orog.nc'
+        'site_AUS-11_fx_nodes_n-23.4025_s-23.5675_e133.3875_w133.3325_sftlf.nc'
         >>> 'north=-23.4025&south=-23.5675&east=133.3875&west=133.3325' in pairs[0][0]
         True
     """
@@ -563,7 +568,7 @@ def resolve_variable_versions(
 
     Returns:
         dict[str, str]: The version of each variable under its server name, e.g. {'ua50m': 'v20240516'}. The node
-        altitude orog is included.
+        altitude orog and land fraction sftlf are included.
 
     Raises:
         ValueError: If the domain and freq are not in BARRA2_FREQS.

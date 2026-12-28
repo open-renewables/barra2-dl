@@ -105,10 +105,10 @@ for _row in _read_inventory():
     BARRA2_VARS[_key] = BARRA2_VARS.get(_key, frozenset()) | {_row['var']}
     BARRA2_VAR_INFO[(*_key, _row['var'])] = {k: _row[k] for k in ('units', 'cell_methods', 'long_name')}
 
-BARRA2_FIXED_VARS_AUTO = ['orog']
+BARRA2_FIXED_VARS_AUTO = ['orog', 'sftlf']
 """The fixed fields added to every download, once per node, so you don't need to ask for them.
 
-orog is the altitude of the node.
+orog is the altitude of the node, and sftlf the percentage of its grid cell that is land.
 """
 
 _WIND = ['uas', 'vas', 'ua50m', 'va50m', 'ua100m', 'va100m', 'ua150m', 'va150m', 'ua200m', 'va200m', 'ua250m', 'va250m']

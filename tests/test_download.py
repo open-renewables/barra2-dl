@@ -177,6 +177,7 @@ def test_point_data_urlfilenames_mid_month_start() -> None:
         'demo_AUS-11_1hr_ua50m_20230101_20230131.csv',
         'demo_AUS-11_1hr_ua50m_20230201_20230228.csv',
         'demo_AUS-11_fx_orog.csv',
+        'demo_AUS-11_fx_sftlf.csv',
     ]
 
 
@@ -240,6 +241,10 @@ def test_point_data_urlfilenames_mid_month_start() -> None:
                 (
                     'https://thredds.nci.org.au/thredds/ncss/grid/ob53/output/reanalysis/AUS-11/BOM/ERA5/historical/hres/BARRA-R2/v1/fx/orog/latest/orog_AUS-11_ERA5_historical_hres_BOM_BARRA-R2_v1.nc?var=orog&latitude=-23.5527472&longitude=133.3961111&accept=csv_file',
                     'demo_AUS-11_fx_orog.csv',
+                ),
+                (
+                    'https://thredds.nci.org.au/thredds/ncss/grid/ob53/output/reanalysis/AUS-11/BOM/ERA5/historical/hres/BARRA-R2/v1/fx/sftlf/latest/sftlf_AUS-11_ERA5_historical_hres_BOM_BARRA-R2_v1.nc?var=sftlf&latitude=-23.5527472&longitude=133.3961111&accept=csv_file',
+                    'demo_AUS-11_fx_sftlf.csv',
                 ),
             ],
         ),
@@ -311,6 +316,7 @@ def test_point_data_urlfilenames_leap_february() -> None:
     assert [name for _, name in urlfilenames] == [
         'demo_AUS-11_1hr_ua50m_20240201_20240229.csv',
         'demo_AUS-11_fx_orog.csv',
+        'demo_AUS-11_fx_sftlf.csv',
     ]
     assert 'time_end=2024-02-29T23:59:00Z' in urlfilenames[0][0]
 
@@ -350,6 +356,10 @@ def test_point_data_urlfilenames_aust04_20min() -> None:
             'https://thredds.nci.org.au/thredds/ncss/grid/ob53/output/reanalysis/AUST-04/BOM/ERA5/historical/hres/BARRA-C2/v1/fx/orog/latest/orog_AUST-04_ERA5_historical_hres_BOM_BARRA-C2_v1.nc?var=orog&latitude=-33.88&longitude=151.18&accept=csv_file',
             'site_AUST-04_fx_orog.csv',
         ),
+        (
+            'https://thredds.nci.org.au/thredds/ncss/grid/ob53/output/reanalysis/AUST-04/BOM/ERA5/historical/hres/BARRA-C2/v1/fx/sftlf/latest/sftlf_AUST-04_ERA5_historical_hres_BOM_BARRA-C2_v1.nc?var=sftlf&latitude=-33.88&longitude=151.18&accept=csv_file',
+            'site_AUST-04_fx_sftlf.csv',
+        ),
     ]
 
 
@@ -386,6 +396,7 @@ def test_point_data_urlfilenames_alias_downloads_server_name() -> None:
         'demo_AUS-11_1hr_uas_20230101_20230131.csv',
         'demo_AUS-11_1hr_vas_20230101_20230131.csv',
         'demo_AUS-11_fx_orog.csv',
+        'demo_AUS-11_fx_sftlf.csv',
     ]
     assert all('ua10m' not in url and 'va10m' not in url for url, _ in urlfilenames)
 
@@ -400,6 +411,7 @@ def test_point_data_urlfilenames_alias_and_server_name_download_once() -> None:
         'demo_AUS-11_1hr_uas_20230101_20230131.csv',
         'demo_AUS-11_1hr_uas_20230201_20230228.csv',
         'demo_AUS-11_fx_orog.csv',
+        'demo_AUS-11_fx_sftlf.csv',
     ]
 
 
@@ -443,7 +455,11 @@ def test_point_data_urlfilenames_default_prefix() -> None:
     """Without a prefix the filenames start with the domain."""
     pairs = barra2_dl.download.point_data_urlfilenames(BARRA2_URL, ['ua50m'], -23.5, 133.4, '2023-01-01', '2023-01-31')
 
-    assert [name for _, name in pairs] == ['AUS-11_1hr_ua50m_20230101_20230131.csv', 'AUS-11_fx_orog.csv']
+    assert [name for _, name in pairs] == [
+        'AUS-11_1hr_ua50m_20230101_20230131.csv',
+        'AUS-11_fx_orog.csv',
+        'AUS-11_fx_sftlf.csv',
+    ]
 
 
 def test_point_data_urlfilenames_unknown_variable() -> None:
@@ -519,29 +535,25 @@ def test_point_data_urlfilenames_variable_missing_at_20min_points_to_1hr() -> No
         )
 
 
-def test_point_data_urlfilenames_orog_once_per_node() -> None:
-    """Every point download includes exactly one orog request, after the monthly files."""
+def test_point_data_urlfilenames_fixed_fields_once_per_node() -> None:
+    """Every point download includes exactly one orog and one sftlf request, after the monthly files."""
     urlfilenames = barra2_dl.download.point_data_urlfilenames(
         BARRA2_URL, BARRA2_PRESETS[BARRA2_PRESET_DEFAULT], -23.5, 133.4, '2023-01-01', '2023-03-31', 'demo'
     )
     names = [name for _, name in urlfilenames]
 
-    assert names.count('demo_AUS-11_fx_orog.csv') == 1
-    assert names[-1] == 'demo_AUS-11_fx_orog.csv'
-    assert len(names) == len(BARRA2_PRESETS[BARRA2_PRESET_DEFAULT]) * 3 + 1
+    assert [name for name in names if '_fx_' in name] == names[-2:]
+    assert names[-2:] == ['demo_AUS-11_fx_orog.csv', 'demo_AUS-11_fx_sftlf.csv']
+    assert len(names) == len(BARRA2_PRESETS[BARRA2_PRESET_DEFAULT]) * 3 + 2
 
 
-def test_point_data_urlfilenames_sftlf_only_on_request() -> None:
-    """The land fraction sftlf is downloaded once, when asked for by name, and never otherwise."""
-    without = barra2_dl.download.point_data_urlfilenames(
-        BARRA2_URL, ['ua50m'], -23.5, 133.4, '2023-01-01', '2023-01-31', 'demo'
-    )
-    with_site = barra2_dl.download.point_data_urlfilenames(
-        BARRA2_URL, ['ua50m', 'sftlf'], -23.5, 133.4, '2023-01-01', '2023-01-31', 'demo'
-    )
+def test_point_data_urlfilenames_sftlf_by_name_downloads_once() -> None:
+    """Asking for the land fraction by name adds nothing: it already comes with every download."""
+    args = (-23.5, 133.4, '2023-01-01', '2023-01-31', 'demo')
 
-    assert not any('sftlf' in name for _, name in without)
-    assert [name for _, name in with_site][-2:] == ['demo_AUS-11_fx_orog.csv', 'demo_AUS-11_fx_sftlf.csv']
+    by_name = barra2_dl.download.point_data_urlfilenames(BARRA2_URL, ['ua50m', 'sftlf'], *args)
+
+    assert by_name == barra2_dl.download.point_data_urlfilenames(BARRA2_URL, ['ua50m'], *args)
 
 
 def test_point_data_urlfilenames_fixed_field_url_has_no_time_range() -> None:
@@ -560,25 +572,29 @@ def test_point_data_urlfilenames_fixed_field_url_has_no_time_range() -> None:
 
 @live_network
 @pytest.mark.parametrize('domain', BARRA2_DOMAINS)
-def test_point_data_urlfilenames_orog_is_served(domain: str) -> None:
-    """The fx point request returns one orog value as CSV."""
-    url, _ = barra2_dl.download.point_data_urlfilenames(
+def test_point_data_urlfilenames_fixed_fields_are_served(domain: str) -> None:
+    """The fx point requests return one orog and one sftlf value as CSV."""
+    pairs = barra2_dl.download.point_data_urlfilenames(
         BARRA2_URL, ['ua50m'], -33.88, 151.18, '2020-01-01', '2020-01-31', 'live', domain=domain
-    )[-1]
+    )[-2:]
 
-    df = pd.read_csv(io.StringIO(requests.get(url, timeout=120).text))
-
-    assert len(df) == 1
-    assert 'orog[unit="m"]' in df.columns
+    for (url, _), column in zip(pairs, ['orog[unit="m"]', 'sftlf[unit="%"]'], strict=True):
+        df = pd.read_csv(io.StringIO(requests.get(url, timeout=120).text))
+        assert len(df) == 1
+        assert column in df.columns
 
 
 def test_point_data_urlfilenames_netcdf4_names_and_urls() -> None:
-    """netCDF4 downloads ask for accept=netcdf4 and are cached as .nc, including the orog fixed field."""
+    """netCDF4 downloads ask for accept=netcdf4 and are cached as .nc, including the fixed fields."""
     pairs = barra2_dl.download.point_data_urlfilenames(
         BARRA2_URL, ['ua50m'], -23.5, 133.4, '2023-01-01', '2023-01-31', 'demo', fileout_type='netcdf4'
     )
 
-    assert [name for _, name in pairs] == ['demo_AUS-11_1hr_ua50m_20230101_20230131.nc', 'demo_AUS-11_fx_orog.nc']
+    assert [name for _, name in pairs] == [
+        'demo_AUS-11_1hr_ua50m_20230101_20230131.nc',
+        'demo_AUS-11_fx_orog.nc',
+        'demo_AUS-11_fx_sftlf.nc',
+    ]
     assert all(url.endswith('accept=netcdf4') for url, _ in pairs)
 
 
@@ -636,15 +652,16 @@ def test_point_data_urlfilenames_average4_box_follows_the_domain_grid_spacing() 
     assert 'north=-33.84&south=-33.92&east=151.22&west=151.14' in url
 
 
-def test_point_data_urlfilenames_average4_orog_is_requested_for_the_same_box() -> None:
-    """The automatic orog is a bounding-box request with no time range, cached under the average4 name."""
+@pytest.mark.parametrize(('position', 'var'), [(-2, 'orog'), (-1, 'sftlf')])
+def test_point_data_urlfilenames_average4_fixed_field_is_requested_for_the_same_box(position: int, var: str) -> None:
+    """The automatic orog and sftlf are bounding-box requests with no time range, cached under the average4 name."""
     pairs = barra2_dl.download.point_data_urlfilenames(
         BARRA2_URL, ['ua50m'], -23.55, 133.40, '2023-01-01', '2023-01-31', 'demo', node_selection='average4'
     )
 
-    url, name = pairs[-1]
-    assert name == 'demo_AUS-11_fx_average4_orog.nc'
-    assert '/fx/orog/' in url
+    url, name = pairs[position]
+    assert name == f'demo_AUS-11_fx_average4_{var}.nc'
+    assert f'/fx/{var}/' in url
     assert 'north=-23.44&south=-23.66&east=133.51&west=133.29' in url
     assert 'time_start' not in url
 
@@ -744,6 +761,7 @@ def test_area_data_urlfilenames_requests_the_box_with_the_box_in_the_name() -> N
         'farm_AUS-11_1hr_area_n-23.4_s-23.7_e133.5_w133.2_ua50m_20230101_20230131.nc',
         'farm_AUS-11_1hr_area_n-23.4_s-23.7_e133.5_w133.2_ua50m_20230201_20230228.nc',
         'farm_AUS-11_fx_area_n-23.4_s-23.7_e133.5_w133.2_orog.nc',
+        'farm_AUS-11_fx_area_n-23.4_s-23.7_e133.5_w133.2_sftlf.nc',
     ]
     assert 'north=-23.4&south=-23.7&east=133.5&west=133.2&horizStride=1' in pairs[0][0]
     assert all(url.endswith('accept=netcdf4') for url, _ in pairs)
@@ -818,6 +836,7 @@ def test_nodes_data_urlfilenames_requests_the_nodes_box_a_quarter_spacing_off_th
         'site_AUS-11_1hr_nodes_n-23.4025_s-23.5675_e133.3875_w133.3325_ua50m_20230101_20230131.nc',
         'site_AUS-11_1hr_nodes_n-23.4025_s-23.5675_e133.3875_w133.3325_ua50m_20230201_20230228.nc',
         'site_AUS-11_fx_nodes_n-23.4025_s-23.5675_e133.3875_w133.3325_orog.nc',
+        'site_AUS-11_fx_nodes_n-23.4025_s-23.5675_e133.3875_w133.3325_sftlf.nc',
     ]
     assert 'north=-23.4025&south=-23.5675&east=133.3875&west=133.3325&horizStride=1' in pairs[0][0]
     assert all(url.endswith('accept=netcdf4') for url, _ in pairs)
@@ -1203,8 +1222,8 @@ def _das_text(version: str) -> str:
 
 
 def test_resolve_variable_versions_reads_each_variables_version(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Each variable (and the automatic orog) gets the version its own file reports; aliases resolve to server names."""
-    versions = {'uas': 'v20231001', 'ua50m': 'v20240516', 'orog': 'v20231001'}
+    """Each variable, and the automatic orog and sftlf, gets the version of its own file, under its server name."""
+    versions = {'uas': 'v20231001', 'ua50m': 'v20240516', 'orog': 'v20231001', 'sftlf': 'v20231001'}
 
     def _get(url: str, **_kwargs: object) -> _FakeResponse:
         found = re.search(r'/([A-Za-z0-9]+)_AUS-11_ERA5', url)
@@ -1240,7 +1259,9 @@ def test_resolve_variable_versions_falls_back_to_latest(failure: str, monkeypatc
 
     monkeypatch.setattr(requests.Session, 'get', staticmethod(_get))
 
-    assert barra2_dl.download.resolve_variable_versions(['ua50m']) == {'ua50m': 'latest', 'orog': 'latest'}
+    assert barra2_dl.download.resolve_variable_versions(['ua50m']) == dict.fromkeys(
+        ['ua50m', 'orog', 'sftlf'], 'latest'
+    )
 
 
 @pytest.mark.parametrize(
@@ -1266,8 +1287,8 @@ def test_resolve_variable_versions_retries_a_transient_failure(
 
     result = barra2_dl.download.resolve_variable_versions(['ua50m'])
 
-    assert result == {'ua50m': 'v20231001', 'orog': 'v20231001'}
-    assert sleeps == [1, 1]
+    assert result == dict.fromkeys(['ua50m', 'orog', 'sftlf'], 'v20231001')
+    assert sleeps == [1, 1, 1]
 
 
 def test_resolve_variable_versions_gives_up_after_two_retries(
@@ -1276,13 +1297,15 @@ def test_resolve_variable_versions_gives_up_after_two_retries(
     """With the server unreachable each variable is tried three times, then recorded as latest."""
     requested = _script_get(monkeypatch, [requests.ConnectionError('offline')])
 
-    assert barra2_dl.download.resolve_variable_versions(['ua50m']) == {'ua50m': 'latest', 'orog': 'latest'}
-    assert len(requested) == 6
-    assert sorted(sleeps) == [1, 1, 2, 2]
+    assert barra2_dl.download.resolve_variable_versions(['ua50m']) == dict.fromkeys(
+        ['ua50m', 'orog', 'sftlf'], 'latest'
+    )
+    assert len(requested) == 9
+    assert sorted(sleeps) == [1, 1, 1, 2, 2, 2]
 
 
 def test_resolve_variable_versions_without_variables_is_empty(fake_get: list[str]) -> None:
-    """No variables means nothing to resolve, not even the automatic orog."""
+    """No variables means nothing to resolve, not even the automatic orog and sftlf."""
     assert barra2_dl.download.resolve_variable_versions([]) == {}
     assert fake_get == []
 
@@ -1299,7 +1322,7 @@ def test_resolve_variable_versions_live(domain: str, freq: str) -> None:
     """The server reports a dated version such as v20240516 for the winds and the node altitude."""
     result = barra2_dl.download.resolve_variable_versions(['ua50m', 'va50m'], domain, freq)
 
-    assert set(result) == {'ua50m', 'va50m', 'orog'}
+    assert set(result) == {'ua50m', 'va50m', 'orog', 'sftlf'}
     assert all(re.fullmatch(r'v\d{8}', version) for version in result.values())
 
 
@@ -2113,7 +2136,7 @@ def test_cached_file_problem_unreadable_file(name: str, content: bytes, accept: 
 @pytest.mark.parametrize('lon', [133.40, 190.0])
 def test_cached_file_problem_live_station_format(fileout_type: str, lon: float, tmp_path: Path) -> None:
     """The server's GridPointRequestedAt format still parses, including a longitude above 180."""
-    ((url, name),) = _point_pairs(-23.55, lon, fileout_type)[-1:]  # the fixed orog request: one small file
+    ((url, name),) = _point_pairs(-23.55, lon, fileout_type)[-1:]  # the fixed sftlf request: one small file
     tmp_path.mkdir(exist_ok=True)
     barra2_dl.download.download_serial([(url, name)], tmp_path)
 

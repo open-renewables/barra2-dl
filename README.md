@@ -68,7 +68,8 @@ https://opus.nci.org.au/pages/viewpage.action?pageId=264241166
 - **Choice of nodes:** the nearest grid node, an inverse-distance average of the four around the site, nodes you choose,
   or every node in a box or under a site boundary read from GeoJSON or KML
 - **Outputs:** csv with a metadata header, or CF-style netCDF, with wind speed and direction derived from the `ua` and
-  `va` components, and the node's position, its altitude and the dataset version recorded
+  `va` components, and the node's position, altitude, land fraction and dataset version
+  recorded
 - **Downloads that resume:** files run in parallel and are retried, files already in the cache are skipped, and a cached
   file that belongs to another location stops the run
 - **A run summary** for each site, listing every file and any missing months
