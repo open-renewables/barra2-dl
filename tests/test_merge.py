@@ -300,6 +300,52 @@ def test_to_dataset_mean_variables_use_time_mean_unshifted() -> None:
     assert ds['time_mean'].attrs['bounds'] == 'time_bnds'
 
 
+@pytest.mark.parametrize(
+    ('domain', 'freq', 'variable', 'stamps', 'bounds'),
+    [
+        ('AUS-11', '1hr', 'wsgsmax[unit="m s-1"]', ('00:30', '01:30'), ('00:00', '01:00')),
+        ('AUS-11', '1hr', 'tasmin[unit="K"]', ('00:30', '01:30'), ('00:00', '01:00')),
+        ('AUS-11', '1hr', 'rsdscs[unit="W m-2"]', ('00:30', '01:30'), ('00:00', '01:00')),
+        ('AUST-04', '20min', 'wsgsmax[unit="m s-1"]', ('00:10', '00:30'), ('00:00', '00:20')),
+    ],
+    ids=['maximum', 'minimum', 'mean without cell methods', '20min maximum'],
+)
+def test_to_dataset_period_variables_use_time_mean(
+    domain: str, freq: str, variable: str, stamps: tuple[str, str], bounds: tuple[str, str]
+) -> None:
+    """Any variable stamped mid-step covers a period: it is off the time axis, so tas beside it has no blanks."""
+    tas = _frame(['2020-01-01T00:00:00Z', '2020-01-01T01:00:00Z'], **{'tas[unit="K"]': [293.0, 294.0]})
+    period = _frame([f'2020-01-01T{stamp}:00Z' for stamp in stamps], **{variable: [1.0, 2.0]})
+
+    ds = to_dataset(pd.concat([tas, period], ignore_index=True), domain=domain, freq=freq, requested=SITE)
+
+    name = variable.split('[')[0]
+    assert ds[name].dims == ('time_mean',)
+    assert ds[name].to_numpy().tolist() == [1.0, 2.0]
+    assert ds['tas'].to_numpy().tolist() == [293.0, 294.0]
+    assert _minutes(ds['time_mean']) == [f'2020-01-01T{stamp}' for stamp in stamps]
+    assert _minutes(ds['time_bnds'].to_numpy()[0]) == [f'2020-01-01T{bound}' for bound in bounds]
+
+
+def test_to_dataset_only_period_variables_has_no_time_axis() -> None:
+    """The extremes preset has nothing on the time step, so the Dataset has no empty time coordinate."""
+    df = _frame(['2020-01-01T00:30:00Z'], **{'wsgsmax[unit="m s-1"]': [9.0], 'sfcWindmax[unit="m s-1"]': [4.0]})
+
+    ds = to_dataset(df, domain='AUS-11', freq='1hr', requested=SITE)
+
+    assert 'time' not in ds.coords
+    assert ds['sfcWindmax'].attrs['standard_name'] == 'wind_speed'
+
+
+def test_to_dataset_variable_without_values_stays_on_time() -> None:
+    """A variable that is blank throughout has no stamps to judge by, and is kept with the instantaneous ones."""
+    df = _frame(['2020-01-01T00:00:00Z'], **{'tas[unit="K"]': [293.0], 'hurs[unit="%"]': [np.nan]})
+
+    ds = to_dataset(df, domain='AUS-11', freq='1hr', requested=SITE)
+
+    assert ds['hurs'].dims == ('time',)
+
+
 def test_to_dataset_without_mean_variables_has_no_time_mean() -> None:
     """Instantaneous data needs no time_mean coordinate."""
     df = _frame(['2020-01-01T00:00:00Z'], **{'tas[unit="K"]': [1.0]})
@@ -1050,7 +1096,7 @@ def test_merge_netcdf_to_dataset_area_orog_is_a_grid_variable(area: Callable[...
 
 
 def test_merge_netcdf_to_dataset_area_keeps_timestamps_and_records_versions(area: Callable[..., xr.Dataset]) -> None:
-    """Mean variables stay on time_mean at :30; versions are recorded per variable."""
+    """Period variables stay on time_mean at :30; versions are recorded per variable."""
     ds = area(versions={'tas': 'v20231001', 'pr': 'v20240516', 'ua50m': 'v20231001'})
 
     assert _minutes(ds['time_mean'])[:2] == ['2023-01-01T00:30', '2023-01-01T01:30']
@@ -1070,6 +1116,21 @@ def test_merge_netcdf_to_dataset_area_of_one_instantaneous_scalar(tmp_path: Path
     assert 'height' not in ds.coords
     assert 'time_mean' not in ds.coords
     assert ds['tas'].dims == ('time', 'lat', 'lon')
+
+
+def test_merge_netcdf_to_dataset_area_period_maximum_uses_time_mean(tmp_path: Path) -> None:
+    """A gridded maximum, stamped mid-step, goes on time_mean with its bounds."""
+    path = tmp_path / 'g_AUS-11_1hr_area_wsgsmax_20230101_20230101.nc'
+    _write_grid(path, 'wsgsmax', np.full((2, 2, 2), 9.0), 'm s-1')
+    with xr.open_dataset(path) as source:
+        shifted = source.load()
+    shifted.assign_coords(time=shifted['time'] + np.timedelta64(30, 'm')).to_netcdf(path)
+
+    ds = merge_netcdf_to_dataset(str(tmp_path), '*.nc', domain='AUS-11', freq='1hr', node_selection='area')
+
+    assert ds['wsgsmax'].dims == ('time_mean', 'lat', 'lon')
+    assert _minutes(ds['time_bnds'].to_numpy()[0]) == ['2023-01-01T00:00', '2023-01-01T01:00']
+    assert 'time' not in ds.coords
 
 
 def test_merge_netcdf_to_dataset_area_round_trip(area: Callable[..., xr.Dataset], tmp_path: Path) -> None:

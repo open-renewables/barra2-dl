@@ -580,7 +580,7 @@ Requested longitude,133.3961111
 Distance to node,3.944513246971177
 Distance units,km
 Time zone,UTC
-Time stamp,"instantaneous at the stamp; time-mean variables (pr, rsds) are stamped mid-step"
+Time stamp,"instantaneous at the stamp; values over the step (pr, rsds, wsgsmax) are stamped mid-step"
 Dataset versions,"v20231001, v20240516"
 Merged,2026-12-26
 Created by,barra2-dl 0.8.0
@@ -635,14 +635,15 @@ barra2-dl keeps every timestamp exactly as the server returned it, in the cache,
 netCDF, for every node selection. It never shifts or resamples.
 
 BARRA2 stamps instantaneous variables (winds, `tas`, `ps`) at the top of the time step, for example 01:00. Variables
-averaged over the step (cell methods `time: mean`, such as `pr` and `rsds`) are stamped in the middle of the period they
-average, for example 01:30 for 01:00 to 02:00.
+that cover the whole step are stamped in the middle of it, for example 01:30 for 01:00 to 02:00. These are means such as
+`pr` and `rsds`, maxima such as `wsgsmax` and `sfcWindmax`, and minima such as `tasmin`.
 
 - **DataFrame and csv:** downloading both kinds together gives separate :00 and :30 rows, with blanks where a
   variable has no value. Every `wind+density` variable is instantaneous, so this only happens with presets such as
-  `environment`.
-- **netCDF:** mean variables sit on their own `time_mean` coordinate, with `time_bnds` giving the period each value
-  covers, so no rows are padded with blanks. Instantaneous variables use `time`.
+  `environment` and `wind+stability` (`hfss` is a mean).
+- **netCDF:** means, maxima and minima sit on their own `time_mean` coordinate, with `time_bnds` giving the period each
+  value covers, so no rows are padded with blanks. Instantaneous variables use `time`. A file with only one kind has only
+  that coordinate: the `extremes` preset has `time_mean` and no `time`.
 
-If you need one time axis, shift or resample it yourself, after deciding what the average should mean for your
+If you need one time axis, shift or resample it yourself, after deciding what the values should mean for your
 analysis.

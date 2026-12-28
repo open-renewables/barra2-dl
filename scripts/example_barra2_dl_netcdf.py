@@ -111,8 +111,8 @@ versions = barra2_dl.download.resolve_variable_versions(barra2_vars, domain, fre
 print(versions)
 #%% md
 # ## Combine data
-# Merge the downloaded files into one Dataset. Timestamps are kept as served: variables averaged over the time step
-# (such as pr and rsds, stamped at :30) go on their own time_mean coordinate with time_bnds. Wind speed and direction
+# Merge the downloaded files into one Dataset. Timestamps are kept as served: variables that cover the time step
+# (such as pr, rsds and wsgsmax, stamped at :30) go on their own time_mean coordinate with time_bnds. Wind speed and direction
 # are derived from the ua and va components and, with them, sit on a height dimension.
 #
 # For "nearest" the node altitude is read separately and passed in. For "average4" the downloaded altitude grid is
