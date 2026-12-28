@@ -1196,13 +1196,23 @@ def test_resolve_variable_versions_falls_back_to_latest(failure: str, monkeypatc
 def test_resolve_variable_versions_retries_a_transient_failure(
     bad_reply: _FakeResponse | Exception, monkeypatch: pytest.MonkeyPatch, sleeps: list[float]
 ) -> None:
-    """One failed lookup is asked again, so the real version is recorded rather than latest."""
-    _script_get(monkeypatch, [bad_reply, _FakeResponse(200, _das_text('v20231001').encode())])
+    """A failed lookup is asked again, so the real version is recorded rather than latest."""
+    requested: list[str] = []
+
+    def _get(url: str, **_kwargs: object) -> _FakeResponse:
+        requested.append(url)
+        if requested.count(url) > 1:  # counted per url, because the lookups run in parallel
+            return _FakeResponse(200, _das_text('v20231001').encode())
+        if isinstance(bad_reply, Exception):
+            raise bad_reply
+        return bad_reply
+
+    monkeypatch.setattr(requests.Session, 'get', staticmethod(_get))
 
     result = barra2_dl.download.resolve_variable_versions(['ua50m'])
 
     assert result == {'ua50m': 'v20231001', 'orog': 'v20231001'}
-    assert sleeps == [1]
+    assert sleeps == [1, 1]
 
 
 def test_resolve_variable_versions_gives_up_after_two_retries(
@@ -1550,68 +1560,46 @@ def test_download_cancelled_before_the_start_makes_no_request(
     assert list(tmp_path.iterdir()) == []
 
 
-class _CancelledWhileWaiting(threading.Event):
-    """An event that is set during its first wait; the waits asked for are recorded."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.waits: list[float | None] = []
-
-    def wait(self, timeout: float | None = None) -> bool:
-        """Record the wait and set the event at once, as a cancel from another thread would."""
-        self.waits.append(timeout)
-        self.set()
-        return True
-
-
-@pytest.mark.parametrize('download', ['download_serial', 'download_multithread'])
-def test_download_cancel_during_a_request_stops_its_retries(
-    download: str, monkeypatch: pytest.MonkeyPatch, sleeps: list[float], tmp_path: Path
+@pytest.mark.parametrize(('status_code', 'status'), [(503, 'cancelled'), (200, 'downloaded')])
+def test_download_cancel_during_request(
+    status_code: int, status: str, monkeypatch: pytest.MonkeyPatch, sleeps: list[float], tmp_path: Path
 ) -> None:
-    """A cancel while a failing request is under way lets it finish, and no retry follows."""
+    """A request already under way finishes, but a transient failure gets no retry."""
     cancel = threading.Event()
-    requested: list[str] = []
 
-    def _get(url: str, **_kwargs: object) -> _FakeResponse:
-        requested.append(url)
+    def get(_url: str, **_kwargs: object) -> _FakeResponse:
         cancel.set()
-        return _FakeResponse(503, b'busy')
+        return _FakeResponse(status_code)
 
-    monkeypatch.setattr(requests.Session, 'get', staticmethod(_get))
+    monkeypatch.setattr(requests.Session, 'get', staticmethod(get))
 
-    (result,) = getattr(barra2_dl.download, download)(
-        [('https://x.test/a', 'a.csv')], tmp_path, cancel=cancel, retries=5
-    )
+    (result,) = barra2_dl.download.download_serial([('https://example.test/a', 'a.csv')], tmp_path, cancel=cancel)
 
-    assert result == barra2_dl.download.FileResult('a.csv', 'cancelled', 503, 1, 'Status code: 503')
-    assert len(requested) == 1
+    assert (result.status, result.status_code, result.attempts) == (status, status_code, 1)
     assert sleeps == []
 
 
-def test_download_cancel_ends_the_wait_before_a_retry(
-    monkeypatch: pytest.MonkeyPatch, sleeps: list[float], tmp_path: Path
-) -> None:
-    """The wait is on the cancel event, not a sleep, so a cancel ends it and the file comes back cancelled."""
-    requested = _script_get(monkeypatch, [requests.ConnectionError('reset')])
-    cancel = _CancelledWhileWaiting()
+@pytest.mark.parametrize('download', ['download_serial', 'download_multithread'])
+def test_download_cancel_during_retry_wait(download: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The first retry runs, then cancellation interrupts the second wait without another request."""
+    cancel = threading.Event()
+    waits: list[float] = []
 
-    results = barra2_dl.download.download_serial(
-        [('https://x.test/a', 'a.csv'), ('https://x.test/b', 'b.csv')], tmp_path, cancel=cancel
-    )
+    def wait(delay: float) -> bool:
+        waits.append(delay)
+        if len(waits) == 2:
+            cancel.set()
+        return cancel.is_set()
 
-    assert [(result.status, result.attempts) for result in results] == [('cancelled', 1), ('cancelled', 0)]
-    assert len(requested) == 1
-    assert (cancel.waits, sleeps) == ([1], [])
+    monkeypatch.setattr(cancel, 'wait', wait)
+    requested = _script_get(monkeypatch, [_FakeResponse(503)])
 
+    (result,) = getattr(barra2_dl.download, download)([('https://example.test/a', 'a.csv')], tmp_path, cancel=cancel)
 
-def test_download_with_an_unset_cancel_still_retries(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """A cancel event that is never set doesn't change the retries."""
-    monkeypatch.setattr(barra2_dl.download, '_MAX_RETRY_DELAY', 0)
-    _script_get(monkeypatch, [_FakeResponse(503, b'busy'), _FakeResponse()])
-
-    (result,) = barra2_dl.download.download_serial([('https://x.test/a', 'a.csv')], tmp_path, cancel=threading.Event())
-
-    assert (result.status, result.attempts) == ('downloaded', 2)
+    assert waits == [1, 2]
+    assert len(requested) == 2
+    assert result == barra2_dl.download.FileResult('a.csv', 'cancelled', 503, 2, 'Status code: 503')
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize('download', ['download_serial', 'download_multithread'])

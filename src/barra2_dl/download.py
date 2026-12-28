@@ -570,8 +570,8 @@ def download_serial(
         urlfilenames (list[URLFilenamePair]): A list of URLFilenamePair of the files to be downloaded.
         folder_path (str | Path): The path where the file should be saved.
         progress (ProgressCallback | None): Called as progress(done, total, result) once per file, in order.
-        cancel (threading.Event | None): Once set, no new request starts, retries included, and the files not yet
-            attempted or waiting for a retry come back as cancelled.
+        cancel (threading.Event | None): Setting it stops new requests and interrupts retry waits. Requests under way
+            finish. Files waiting for a retry or not yet started come back as cancelled.
         timeout (float): Seconds to wait for the server to connect, and between bytes of its response. Default 20.
         retries (int): How many times to retry a file after a timeout, connection error, server error (5xx) or empty
             response, waiting 1, 2, 4... seconds (at most 60) before each. 0 turns retries off. Default 3.
@@ -632,8 +632,8 @@ def download_multithread(
         workers (int): Number of parallel downloads, at least 1. Default None: default_workers(), one fewer
             than the CPUs of the machine it runs on.
         progress (ProgressCallback | None): Called as progress(done, total, result) once per file, in order.
-        cancel (threading.Event | None): Once set, no new request starts, retries included, the files not yet attempted
-            or waiting for a retry come back as cancelled, and requests already under way finish.
+        cancel (threading.Event | None): Setting it stops new requests and interrupts retry waits. Requests under way
+            finish. Files waiting for a retry or not yet started come back as cancelled.
         timeout (float): Seconds to wait for the server to connect, and between bytes of its response. Default 20.
         retries (int): How many times to retry a file after a timeout, connection error, server error (5xx) or empty
             response, waiting 1, 2, 4... seconds (at most 60) before each. 0 turns retries off. Default 3.
@@ -935,7 +935,7 @@ def _fetch(
         return FileResult(filename, 'cancelled')
     try:
         return _download_file(
-            url, filename, folder_path, session=session(), timeout=timeout, retries=retries, cancel=cancel
+            url, filename, folder_path, session=session(), cancel=cancel, timeout=timeout, retries=retries
         )
     except FileNotFoundError:
         raise
@@ -998,9 +998,9 @@ def _download_file(
     folder_path: str | Path,
     *,
     session: requests.Session,
+    cancel: threading.Event | None = None,
     timeout: float = 20,
     retries: int = 3,
-    cancel: threading.Event | None = None,
 ) -> FileResult:
     """Download the file from the url and save it as folder_path/filename.
 
@@ -1013,13 +1013,12 @@ def _download_file(
         file_name (str): The name to save the downloaded file.
         folder_path (str | Path): The path where the file should be saved.
         session (requests.Session): The session to make the requests with.
+        cancel (threading.Event | None): Set to stop further attempts and interrupt a retry wait.
         timeout (float): Seconds to wait for the server.
         retries (int): How many times to retry.
-        cancel (threading.Event | None): Set it to stop the retries.
 
     Returns:
-        FileResult: downloaded, skipped, failed or cancelled (before a retry), with the last status code, the attempts
-        made and any error.
+        FileResult: downloaded, skipped, failed or cancelled, with the last status code, attempts made and any error.
 
     Raises:
         FileNotFoundError: If folder does not exist.

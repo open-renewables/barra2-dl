@@ -400,7 +400,8 @@ def write_csv(ds: xr.Dataset, folder: str | Path, prefix: str, *, header: bool =
         CsvWriteError: If a file can't be written, for example because another program has it open.
     """
     frames = dataset_to_frames(ds)
-    time = pd.DatetimeIndex(ds['time'].to_numpy())
+    axes = [ds[name].to_numpy() for name in ('time', 'time_mean') if name in ds.coords]
+    time = pd.DatetimeIndex(np.concatenate(axes))
     dates = f'{time.min().strftime("%Y%m%d")}_{time.max().strftime("%Y%m%d")}'
     paths: list[Path] = []
     for name, frame in frames.items():

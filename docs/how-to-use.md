@@ -140,8 +140,8 @@ Both commands take:
 | `--quiet` | Shows only warnings and errors, not each file |
 
 Results go to stdout, and progress and errors to stderr, so `barra2-dl run project.toml --json > results.json` holds only the
-JSON. Ctrl-C lets the files under way finish and cancels the rest; press it again to stop at once. Run the command again to
-carry on. The exit code tells a calling program what happened:
+JSON. Ctrl-C interrupts retry waits and lets requests under way finish. Press it again to stop at once. Run the command
+again to carry on. The exit code tells a calling program what happened:
 
 | Exit code | Meaning |
 |---|---|

@@ -1517,6 +1517,26 @@ def test_write_csv_refuses_an_area(area: Callable[..., xr.Dataset], tmp_path: Pa
     assert list(tmp_path.glob('*.csv')) == []
 
 
+def test_write_csv_with_only_mean_variables(tmp_path: Path) -> None:
+    """Use mean timestamps for the filename when the instantaneous axis is empty."""
+    pr = _frame(['2020-01-01T23:30:00Z', '2020-01-02T00:30:00Z'], **{'pr[unit="kg m-2 s-1"]': [0.1, 0.2]})
+    ds = to_dataset(pr, domain='AUS-11', freq='1hr', requested=SITE)
+    (path,) = write_csv(ds, tmp_path, 'site')
+    assert path.name.endswith('_20200101_20200102.csv')
+    assert '2020-01-02T00:30:00Z' in path.read_text()
+
+
+def test_write_csv_dates_cover_both_time_axes(tmp_path: Path) -> None:
+    """The filename covers the time-mean rows when they run past the instantaneous ones."""
+    tas = _frame(['2020-01-01T00:00:00Z', '2020-01-02T00:00:00Z'], **{'tas[unit="K"]': [290.0, 291.0]})
+    pr = _frame(['2020-01-01T00:30:00Z', '2020-01-03T00:30:00Z'], **{'pr[unit="kg m-2 s-1"]': [0.1, 0.2]})
+    ds = to_dataset(pd.concat([tas, pr]), domain='AUS-11', freq='1hr', requested=SITE)
+
+    (path,) = write_csv(ds, tmp_path, 'site')
+
+    assert path.name.endswith('_20200101_20200103.csv')
+
+
 # endregion
 
 
