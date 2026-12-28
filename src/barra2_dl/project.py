@@ -721,18 +721,17 @@ def _fetch(
     if any(result.status == 'cancelled' for result in files):
         return finish(status='cancelled'), None
     # only this run's files: the cache can also hold other months, variables or boxes of a site with this name
-    filenames = [
-        result.filename
-        for result in files
-        if result.status in ('downloaded', 'skipped') and _SERIES_FILE.search(result.filename)
-    ]
+    available = [result.filename for result in files if result.status in ('downloaded', 'skipped')]
+    filenames = [name for name in available if _SERIES_FILE.search(name)]
+    # without its altitude file the output is still written, and orog is listed in missing
+    orog_file = next((name for name in available if '_fx_' in name and '_orog.' in name), None)
     if not filenames:
         return finish(error='No data files could be downloaded; see the file results.'), None
     try:
         variables = preset_variables(settings.preset, settings.domain, settings.freq)
         versions = resolve_variable_versions(variables, settings.domain, settings.freq, timeout=settings.timeout)
         data = replace(data, variable_versions=versions)
-        merged = _merge(site, settings, filenames, urlfilenames, versions)
+        merged = _merge(site, settings, filenames, orog_file, versions)
         data = replace(data, nodes=_nodes(merged.dataset, _selection(site, settings)))
         if site.polygon is not None:
             attrs = merged.dataset.attrs
@@ -1209,15 +1208,20 @@ def _merge(
     site: Site,
     settings: Settings,
     filenames: list[str],
-    urlfilenames: list[tuple[str, str]],
+    orog_file: str | None,
     versions: dict[str, str],
 ) -> _Merged:
-    """Merge the time series files named in filenames, which this run asked for, and keep its dates only."""
+    """Merge the time series files named in filenames, which this run asked for, and keep its dates only.
+
+    orog_file is the altitude file, or None if it could not be downloaded.
+    """
     cache = str(settings.cache)
     selection = _selection(site, settings)
     requested = cast(LatLonPoint, site.point)  # box sites are never the csv download; their requested point is unused
+    orog = None
+    if selection == 'nearest' and orog_file:
+        orog = read_fixed_fields(cache, orog_file).get('orog[unit="m"]')
     if settings.download == 'csv':
-        orog = read_fixed_fields(cache, f'{site.name}_{settings.domain}_fx_orog.csv').get('orog[unit="m"]')
         frame = merge_csvs_to_df(cache, index_for_join=BARRA2_INDEX, filenames=filenames)
         frame = frame[_within_dates(frame['time'], settings)].reset_index(drop=True)
         if frame.empty:
@@ -1227,10 +1231,6 @@ def _merge(
             frame, domain=settings.domain, freq=settings.freq, requested=requested, orog=orog, versions=versions
         )
         return _Merged(ds, frame, orog)
-    fixed = next((name for _, name in urlfilenames if '_fx_' in name and '_orog.' in name), None)
-    orog = None
-    if selection == 'nearest' and fixed:
-        orog = read_fixed_fields(cache, fixed).get('orog[unit="m"]')
     ds = merge_netcdf_to_dataset(
         cache,
         domain=settings.domain,
@@ -1239,7 +1239,7 @@ def _merge(
         orog=orog,
         node_selection=selection,
         versions=versions,
-        fixed_pattern=fixed if selection != 'nearest' else None,
+        fixed_pattern=orog_file if selection != 'nearest' else None,
         nodes=site.nodes,
         node_mean=site.node_mean,
         polygon=site.polygon,

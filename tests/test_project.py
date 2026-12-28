@@ -1290,6 +1290,35 @@ def test_run_site_missing_month_is_a_partial_result(server: _Server, tmp_path: P
     assert json.loads(result.summary_path.read_text())['missing'] == ['tas 2023-01']
 
 
+@pytest.mark.parametrize(
+    ('site', 'output_format'),
+    [
+        (Site('mast', POINT), 'csv'),
+        (Site('mast', POINT, overrides={'download': 'csv'}), 'csv'),
+        (Site('mast', POINT, overrides={'node_selection': 'average4'}), 'csv'),
+        (Site('mast', POINT, overrides={'node_selection': 'average4'}), 'netcdf'),
+        (Site('mast', POINT, nodes=NODES), 'csv'),
+        (Site('mast', POINT, nodes=NODES, node_mean=True), 'netcdf'),
+        (Site('farm', bbox=BOX), 'netcdf'),
+        (Site('farm', polygon=TWO_CELLS), 'netcdf'),
+    ],
+    ids=['nearest', 'csv-download', 'average4-csv', 'average4', 'nodes-csv', 'nodes-mean', 'box', 'polygon'],
+)
+def test_run_site_without_the_altitude_is_a_partial_result(
+    site: Site, output_format: str, server: _Server, tmp_path: Path
+) -> None:
+    """For every node selection a failed altitude download still writes the output, and lists orog in missing."""
+    server.fail = ('var=orog',)
+
+    result = run_site(site, _settings(tmp_path, format=output_format))
+
+    assert (result.status, result.error, result.missing) == ('partial', None, ['orog'])
+    assert result.outputs
+    assert all(path.is_file() for path in result.outputs)
+    assert all(node.get('orog') is None and node.get('orog_min') is None for node in result.nodes)
+    assert json.loads(result.summary_path.read_text())['missing'] == ['orog']
+
+
 def test_run_site_no_data_is_a_failed_result_not_an_exception(server: _Server, tmp_path: Path) -> None:
     """When nothing downloads the site fails with a message, writes only its summary, and does not raise."""
     server.fail = ('thredds',)
