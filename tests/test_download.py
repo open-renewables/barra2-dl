@@ -6,7 +6,7 @@ import os
 import re
 import shutil
 import threading
-from datetime import datetime
+from datetime import date, datetime
 from importlib.metadata import version
 from multiprocessing.pool import ThreadPool
 from pathlib import Path
@@ -1136,6 +1136,61 @@ def test_inventory_matches_server() -> None:
     changes = '\n'.join(map(str, barra2_dl.download.inventory_changes()))
 
     assert not changes, f'Run scripts/build_barra2_inventory.py and review the diff. BARRA2 has changed:\n{changes}'
+
+
+# endregion
+
+
+# region published_period
+def _months_catalogue(*months: str) -> _FakeResponse:
+    """A catalogue of monthly uas files, as the server names them."""
+    name = 'uas_AUS-11_ERA5_historical_hres_BOM_BARRA-R2_v1_1hr_{0}-{0}.nc'
+    return _FakeResponse(200, ''.join(f'<dataset name="{name.format(month)}" ID="x">' for month in months).encode())
+
+
+def test_published_period_runs_from_the_first_to_the_last_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The order of the catalogue doesn't matter, and a February ends on its own last day."""
+    requested = _script_get(monkeypatch, [_months_catalogue('202402', '197901', '202312')])
+
+    assert barra2_dl.download.published_period('AUST-04', '20min') == (date(1979, 1, 1), date(2024, 2, 29))
+    assert [url.split('/BOM/')[1] for url in requested] == [
+        'ERA5/historical/hres/BARRA-C2/v1/20min/uas/latest/catalog.xml'
+    ]
+
+
+@pytest.mark.parametrize(
+    ('reply', 'message'),
+    [
+        (requests.ConnectionError('offline'), 'Could not reach'),
+        (_FakeResponse(503, b'busy'), 'Status code: 503'),
+        (_FakeResponse(200, b'<catalog/>'), 'lists no months'),
+    ],
+    ids=['unreachable', 'status', 'empty'],
+)
+def test_published_period_raises_when_the_catalogue_cannot_be_read(
+    reply: _FakeResponse | Exception, message: str, monkeypatch: pytest.MonkeyPatch, sleeps: list[float]
+) -> None:
+    """A server fault is an error, never an empty period."""
+    _script_get(monkeypatch, [reply])
+
+    with pytest.raises(barra2_dl.download.InventoryCheckError, match=message):
+        barra2_dl.download.published_period()
+
+
+def test_published_period_rejects_an_unsupported_frequency() -> None:
+    """AUS-11 has no 20min data, so there is no period to look up."""
+    with pytest.raises(ValueError, match='AUS-11 20min is not supported'):
+        barra2_dl.download.published_period('AUS-11', '20min')
+
+
+@live_network
+@pytest.mark.parametrize(('domain', 'freq'), DOMAIN_FREQS)
+def test_published_period_live(domain: str, freq: str) -> None:
+    """The real catalogue starts in January 1979 and reaches at least August 2026."""
+    first, last = barra2_dl.download.published_period(domain, freq)
+
+    assert first == date(1979, 1, 1)
+    assert last >= date(2026, 8, 31)
 
 
 # endregion

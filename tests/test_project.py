@@ -17,7 +17,7 @@ import requests
 import xarray as xr
 
 import barra2_dl.project
-from barra2_dl.download import FileResult
+from barra2_dl.download import FileResult, InventoryCheckError
 from barra2_dl.globals import BARRA2_GRID_SPACING
 from barra2_dl.mapping import LatLonBBox, LatLonPoint, Polygon, nearest_nodes, read_polygon
 from barra2_dl.merge import dataset_to_frames, read_csv
@@ -98,6 +98,7 @@ def server(monkeypatch: pytest.MonkeyPatch) -> _Server:
 
     monkeypatch.setattr(barra2_dl.project, 'preset_variables', fixture_variables)
     monkeypatch.setattr(barra2_dl.project, 'resolve_variable_versions', lambda *_args, **_kwargs: VERSIONS)
+    monkeypatch.setattr(barra2_dl.project, 'published_period', lambda *_args, **_kwargs: fake_ncss.PUBLISHED)
     return fake
 
 
@@ -1265,6 +1266,80 @@ def test_run_site_output_covers_the_dates_asked_for(
         assert len(frame) == 48
 
 
+@pytest.mark.parametrize(
+    ('dates', 'published', 'unpublished'),
+    [
+        ((date(2023, 1, 1), date(2023, 3, 5)), (date(1979, 1, 1), date(2023, 1, 31)), ['2023-02', '2023-03']),
+        ((date(2022, 12, 9), date(2023, 1, 31)), (date(2023, 1, 1), date(2024, 1, 31)), ['2022-12']),
+    ],
+    ids=['late end', 'early start'],
+)
+def test_run_site_unpublished_months_are_not_requested_and_the_run_is_ok(
+    dates: tuple[date, date],
+    published: tuple[date, date],
+    unpublished: list[str],
+    server: _Server,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Months outside the published period are listed on their own and warned of; what is published is written."""
+    monkeypatch.setattr(barra2_dl.project, 'published_period', lambda *_args, **_kwargs: published)
+
+    result = run_site(Site('mast', POINT), _settings(tmp_path, start=dates[0], end=dates[1]))
+
+    assert (result.status, result.missing, result.unpublished) == ('ok', [], unpublished)
+    assert result.outputs
+    assert all('202301' in url for url in server.requested if '/fx/' not in url)
+    assert json.loads(result.summary_path.read_text(encoding='utf-8'))['unpublished'] == unpublished
+    assert ', '.join(unpublished) in caplog.text
+
+
+def test_run_site_nothing_published_fails_with_the_period(
+    server: _Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run wholly after the published period makes no request and says what there is."""
+    monkeypatch.setattr(
+        barra2_dl.project, 'published_period', lambda *_args, **_kwargs: (date(1979, 1, 1), date(2022, 6, 30))
+    )
+
+    result = run_site(Site('mast', POINT), _settings(tmp_path))
+
+    assert (result.status, result.unpublished) == ('failed', ['2023-01'])
+    assert '1979-01-01 to 2022-06-30' in str(result.error)
+    assert server.requested == []
+
+
+def test_run_site_requests_every_month_if_the_period_cannot_be_looked_up(
+    server: _Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A catalogue fault doesn't stop a run; a month that then gives a 404 is missing, as it is inside the period."""
+
+    def offline(*_args: object, **_kwargs: object) -> None:
+        raise InventoryCheckError('offline')
+
+    monkeypatch.setattr(barra2_dl.project, 'published_period', offline)
+    server.fail = ('202302',)
+
+    result = run_site(Site('mast', POINT), _settings(tmp_path, end=date(2023, 2, 28)))
+
+    assert (result.status, result.unpublished) == ('partial', [])
+    assert result.missing == ['ua50m 2023-02', 'va50m 2023-02', 'tas 2023-02']
+    assert 'offline' in caplog.text
+
+
+def test_run_site_cached_months_need_no_period_lookup(
+    server: _Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fully cached run asks the server nothing about months, so it still works offline."""
+    run_site(Site('mast', POINT), _settings(tmp_path))
+    lookups: list[object] = []
+    monkeypatch.setattr(barra2_dl.project, 'published_period', lambda *args, **_kwargs: lookups.append(args))
+
+    assert run_site(Site('mast', POINT), _settings(tmp_path)).status == 'ok'
+    assert lookups == []
+
+
 @pytest.mark.parametrize('download', ['netcdf4', 'csv'])
 def test_run_site_no_data_within_the_dates_fails_the_site(download: str, server: _Server, tmp_path: Path) -> None:
     """A month that holds nothing between start and end fails with the dates, not an empty output."""
@@ -1686,6 +1761,7 @@ def test_site_result_to_dict_is_plain_json_data(server: _Server, tmp_path: Path)
         'variable_versions',
         'files',
         'missing',
+        'unpublished',
         'outputs',
         'nodes',
     }

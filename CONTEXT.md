@@ -165,8 +165,8 @@ _Avoid_: Project file (that is TOML, written by hand; a session is JSON, written
 
 **Run summary**:
 `<name>_run_summary.json`, written by `project.run_site` for every outcome: the inputs, versions, the result of every
-file, the missing months, the outputs and the requested and actual node(s). `project.site_result_to_dict` is its one
-serialiser.
+file, the missing months, the unpublished months (asked for, but not on the server yet), the outputs and the requested and
+actual node(s). `project.site_result_to_dict` is its one serialiser.
 _Avoid_: Log (it is data for a reader or an interface, not progress messages)
 
 **Metadata header**:

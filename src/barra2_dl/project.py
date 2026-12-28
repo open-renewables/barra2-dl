@@ -22,6 +22,7 @@ from barra2_dl.convert import convert_wind_components
 from barra2_dl.download import (
     CacheMismatchError,
     FileResult,
+    InventoryCheckError,
     ProgressCallback,
     area_data_urlfilenames,
     cache_problems,
@@ -30,6 +31,7 @@ from barra2_dl.download import (
     nodes_data_urlfilenames,
     point_data_urlfilenames,
     preset_variables,
+    published_period,
     resolve_variable_versions,
 )
 from barra2_dl.globals import (
@@ -239,6 +241,8 @@ class SiteResult:
         variable_versions: The dataset version of each variable that BARRA2 served at the time of this run. A file that
             was already in the cache (skipped in files) may hold an earlier one.
         nodes: The requested and actual node for each node used, with its distance and altitude.
+        unpublished: The months asked for that BARRA2 has not published, e.g. '2026-09'. They are not requested, and
+            don't count as missing.
     """
 
     site: str
@@ -253,6 +257,7 @@ class SiteResult:
     finished: datetime
     variable_versions: dict[str, str] = field(default_factory=dict)
     nodes: list[dict[str, Any]] = field(default_factory=list)
+    unpublished: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -273,6 +278,8 @@ class SiteData:
         variable_versions: The dataset version of each variable that BARRA2 served at the time of this run. A file that
             was already in the cache (skipped in files) may hold an earlier one.
         nodes: The requested and actual node for each node used, with its distance and altitude.
+        unpublished: The months asked for that BARRA2 has not published, e.g. '2026-09'. They are not requested, and
+            don't count as missing.
     """
 
     site: str
@@ -286,6 +293,7 @@ class SiteData:
     finished: datetime
     variable_versions: dict[str, str] = field(default_factory=dict)
     nodes: list[dict[str, Any]] = field(default_factory=list)
+    unpublished: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -608,6 +616,7 @@ def run_site(
         finished=datetime.now(UTC),
         variable_versions=data.variable_versions,
         nodes=data.nodes,
+        unpublished=data.unpublished,
     )
     summary = json.dumps(site_result_to_dict(result), indent=2, default=str)
     try:
@@ -628,7 +637,7 @@ def site_result_to_dict(result: SiteResult | SiteData) -> dict[str, Any]:
 
     Returns:
         dict[str, Any]: schema_version, site, status, error, inputs, package_version, started and finished (UTC),
-        variable_versions, files, missing, outputs and nodes.
+        variable_versions, files, missing, unpublished, outputs and nodes.
     """
     return {
         'schema_version': SCHEMA_VERSION,
@@ -651,6 +660,7 @@ def site_result_to_dict(result: SiteResult | SiteData) -> dict[str, Any]:
             for file in result.files
         ],
         'missing': result.missing,
+        'unpublished': result.unpublished,
         'outputs': [str(path) for path in result.outputs] if isinstance(result, SiteResult) else [],
         'nodes': result.nodes,
     }
@@ -702,6 +712,10 @@ def _fetch(
         return replace(data, finished=datetime.now(UTC), **changes)
 
     urlfilenames = _urlfilenames(site, settings)
+    urlfilenames, unpublished, problem = _published(site, settings, urlfilenames, cancel)
+    data = replace(data, unpublished=unpublished)
+    if problem:
+        return finish(error=problem), None
     try:
         settings.cache.mkdir(parents=True, exist_ok=True)
         files = download_multithread(
@@ -741,13 +755,41 @@ def _fetch(
             data = replace(data, inputs=data.inputs | extra)
     except Exception as error:  # any failure is this site's, and must not stop the others
         return finish(error=_failure(site, error)), None
-    if site.point is not None:
-        reach = _NODE_REACH if site.nodes is not None else 1.0
-        spacing = BARRA2_GRID_SPACING[settings.domain]
-        problem = _location_problem(merged.dataset, site.point, spacing, reach)
-        if problem:
-            return finish(error=problem), None
+    problem = _site_location_problem(merged.dataset, site, settings)
+    if problem:
+        return finish(error=problem), None
     return finish(status='partial' if missing else 'ok', dataset=merged.dataset), merged
+
+
+def _published(
+    site: Site, settings: Settings, urlfilenames: list[tuple[str, str]], cancel: threading.Event | None
+) -> tuple[list[tuple[str, str]], list[str], str | None]:
+    """Leave out the files of months BARRA2 hasn't published, which would each be a 404.
+
+    Returns the files to download, the months left out, and the error if no month is left. Files already in the cache
+    are kept. If they all are, the run is cancelled or the period can't be looked up, nothing is left out.
+    """
+    wanted = {
+        name: f'{found["year"]}-{found["month"]}'
+        for _, name in urlfilenames
+        if (found := _SERIES_FILE.search(name)) and not (settings.cache / name).is_file()
+    }
+    if not wanted or (cancel is not None and cancel.is_set()):
+        return urlfilenames, [], None
+    try:
+        first, last = published_period(settings.domain, settings.freq, timeout=settings.timeout)
+    except InventoryCheckError as error:
+        logger.warning(f'<{site.name}> Could not look up the published months, so all are requested. {error}')
+        return urlfilenames, [], None
+    outside = {name: month for name, month in wanted.items() if not f'{first:%Y-%m}' <= month <= f'{last:%Y-%m}'}
+    kept = [(url, name) for url, name in urlfilenames if name not in outside]
+    unpublished = sorted(set(outside.values()))
+    if unpublished:
+        logger.warning(f'<{site.name}> Not published by BARRA2, so not requested: {", ".join(unpublished)}.')
+    if any(_SERIES_FILE.search(name) for _, name in kept):
+        return kept, unpublished, None
+    period = f'{first.isoformat()} to {last.isoformat()}'
+    return kept, unpublished, f'BARRA2 has not published these dates; it has {period}.'
 
 
 def _settings_from_dict(data: Mapping[str, Any], base_dir: Path, problems: list[Problem]) -> Settings:
@@ -1287,6 +1329,14 @@ def _write_outputs(site: Site, settings: Settings, merged: _Merged, versions: di
     path = settings.out / f'{stem}.nc'
     merged.dataset.to_netcdf(path)
     return [path]
+
+
+def _site_location_problem(ds: xr.Dataset, site: Site, settings: Settings) -> str | None:
+    """Return why the merged nodes aren't around a point site, or None. A box or polygon has no point to check."""
+    if site.point is None:
+        return None
+    reach = _NODE_REACH if site.nodes is not None else 1.0
+    return _location_problem(ds, site.point, BARRA2_GRID_SPACING[settings.domain], reach)
 
 
 def _location_problem(ds: xr.Dataset, requested: LatLonPoint, spacing: float, reach: float = 1.0) -> str | None:

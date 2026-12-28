@@ -4,6 +4,7 @@ import json
 import logging
 import signal
 from collections.abc import Iterator
+from datetime import date
 from importlib.metadata import entry_points, version
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ import pytest
 from fake_ncss import install
 
 import barra2_dl.cli
+import barra2_dl.project
 from barra2_dl.cli import main
 from barra2_dl.project import SiteResult, run_site
 
@@ -163,6 +165,20 @@ def test_main_exit_code_of_a_partial_and_a_failed_run(
 
     assert main(_point(tmp_path)) == code
     assert text in capsys.readouterr().out
+
+
+def test_main_unpublished_months_exit_0(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """A run that asks past the newest month is complete, and names the months left out."""
+    install(monkeypatch)
+    monkeypatch.setattr(
+        barra2_dl.project, 'published_period', lambda *_args, **_kwargs: (date(1979, 1, 1), date(2023, 1, 31))
+    )
+
+    assert main(_point(tmp_path, '--end', '2023-03-01')) == 0
+
+    assert 'not published by BARRA2: 2023-02, 2023-03' in capsys.readouterr().out
 
 
 def test_main_dry_run_requests_and_writes_nothing(

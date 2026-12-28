@@ -127,6 +127,7 @@ When a site finishes, its summary appears under the buttons:
 - **The status**: `ok`; `partial` (output written, some files missing); `failed`; or `cancelled`.
 - **The error**, in red, when it failed, and **missing**, in amber, listing the variable-months that could not be
   downloaded, such as `ua50m 2023-02`.
+- **Not published by BARRA2**: the months you asked for that the server doesn't have yet. The run is still `ok`.
 - **Outputs**: the files written in the output folder.
 - **A table of files**: each file's status, HTTP status code and number of attempts.
 - **A table of nodes used**: latitude, longitude, distance in km, `orog`, and the weight or cell overlap where there is

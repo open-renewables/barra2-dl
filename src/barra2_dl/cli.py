@@ -184,6 +184,8 @@ def _show_result(result: SiteResult) -> None:
         print(f'  {result.error}')
     if result.missing:
         print(f'  missing: {", ".join(result.missing)}')
+    if result.unpublished:
+        print(f'  not published by BARRA2: {", ".join(result.unpublished)}')
     for path in [*result.outputs, result.summary_path]:
         print(f'  {path}')
 
