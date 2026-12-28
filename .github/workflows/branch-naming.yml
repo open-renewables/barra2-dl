@@ -8,6 +8,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+# The job only reads the branch name, so its token needs no access.
+permissions: {}
+
 jobs:
   check-branch-name:
     # Dependabot branches are always prefixed "dependabot/" (not configurable via
