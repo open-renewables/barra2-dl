@@ -1983,7 +1983,7 @@ def test_check_cache_point_moved_raises_before_any_request(
 
     names = [name for _, name in pairs]
     assert [name for name, _ in error.value.problems] == names
-    assert error.value.problems[0][1] == 'holds -23.550, 133.400; requested -23.650, 133.400'
+    assert error.value.problems[0][1] == 'holds -23.550, 133.400; requested -23.6500, 133.4000'
     assert names[0] in str(error.value)
     assert fake_get == []
     assert _snapshot(tmp_path) == before
@@ -2091,18 +2091,34 @@ POINT_URL = 'https://example.test/x?latitude={lat}&longitude={lon}&accept={accep
             'GridPointRequestedAt[33.880N_151.180W]',
             -33.88,
             151.18,
-            'holds 33.880, -151.180; requested -33.880, 151.180',
+            'holds 33.880, -151.180; requested -33.8800, 151.1800',
         ),
         # AUS-11 reaches 207.39 E: the request may give it either way
         ('GridPointRequestedAt[23.550S_207.390E]', -23.55, 207.39, None),
         ('GridPointRequestedAt[23.550S_207.390E]', -23.55, -152.61, None),
-        ('GridPointRequestedAt[23.550S_207.390E]', -23.55, 27.39, 'holds -23.550, 207.390; requested -23.550, 27.390'),
+        (
+            'GridPointRequestedAt[23.550S_207.390E]',
+            -23.55,
+            27.39,
+            'holds -23.550, 207.390; requested -23.5500, 27.3900',
+        ),
+        # a 5 in the 4th decimal is exactly half a step from the 3 decimals NCSS writes, whichever way it rounds
+        ('GridPointRequestedAt[23.554S_134.215E]', -23.5539, 134.2145, None),
+        ('GridPointRequestedAt[23.554S_134.214E]', -23.5539, 134.2145, None),
+        ('GridPointRequestedAt[10.001S_134.215E]', -10.0005, 134.215, None),
+        # the next 4-decimal location is another point
+        (
+            'GridPointRequestedAt[23.554S_134.215E]',
+            -23.5539,
+            134.2144,
+            'holds -23.554, 134.215; requested -23.5539, 134.2144',
+        ),
     ],
 )
-def test_cached_file_problem_station_hemispheres_and_longitude_wrap(
+def test_cached_file_problem_station_location(
     station: str, lat: float, lon: float, expected: str | None, tmp_path: Path
 ) -> None:
-    """The station value is parsed with south and west negative, and longitudes compared on -180 to 180."""
+    """The station value is parsed by hemisphere, longitudes compared on -180 to 180, and rounding is tolerated."""
     path = tmp_path / 'a.csv'
     path.write_text(f'time,station,latitude,longitude,tas\n2023-01-01T00:00:00Z,{station},0,0,1\n')
 
