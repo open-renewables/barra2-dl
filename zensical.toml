@@ -13,6 +13,8 @@ exclude_docs = """
 development/
 """
 
+extra_css = ["stylesheets/extra.css"]
+
 nav = [
   { "Home" = "index.md" },
   { "How to use" = "how-to-use.md" },
