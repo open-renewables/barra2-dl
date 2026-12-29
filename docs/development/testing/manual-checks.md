@@ -13,8 +13,8 @@ settles it. Run it again if the header layout (`merge._csv_header`) or the colum
 
 **Files:** write both from the example fixtures or a real run (`scripts/example_barra2_dl_netcdf.py`):
 
-1. A nearest-node file: `node_selection = "nearest"` (22 header lines).
-2. An `average4` average file: `node_selection = "average4"`, the `..._average4_...csv` file (26 header lines, with
+1. A nearest-node file: `node_selection = "nearest"` (24 header lines).
+2. An `average4` average file: `node_selection = "average4"`, the `..._average4_...csv` file (28 header lines, with
    `Node 1` to `Node 4` lines).
 
 **Steps:** for each file, in Windographer use File > Import Raw Data File, then open Configure Dataset.

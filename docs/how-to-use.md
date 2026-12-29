@@ -543,6 +543,13 @@ is downloaded. This happens when you move a site but keep its name, because the 
 location. Either rename the site (the `fileout_prefix`) so it gets its own files, or delete the files the error lists
 from the cache folder, then run again.
 
+### Files cached by 0.8.0 or earlier
+
+Versions up to 0.8.0 left out the last hour of each month for variables stamped mid-step, such as `pr`, `rsds`,
+`wsgsmax` and `sfcWindmax` (see [Timestamps](#timestamps-00-and-30)). Files they cached are reused as they are, so to get
+that hour, delete those files from the cache folder or use a new one, then run again. The `wind` and `wind+density`
+presets are not affected.
+
 ### Merging only the files you asked for
 
 A project file, the command line, the GUI, `run_site` and `fetch_site` merge only the files of the current run. You can
@@ -603,7 +610,7 @@ Time zone,UTC
 Time stamp,"instantaneous at the stamp; values over the step (pr, rsds, wsgsmax) are stamped mid-step"
 Dataset versions,"v20231001, v20240516"
 Merged,2026-12-26
-Created by,barra2-dl 0.8.0
+Created by,barra2-dl 0.9.0
 License,"CC BY 4.0, Bureau of Meteorology"
 References,http://www.bom.gov.au/research/publications/researchreports/BRR-067.pdf
 Header lines,24
