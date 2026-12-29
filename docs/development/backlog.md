@@ -14,7 +14,8 @@ None.
 
 - Windographer import of a nearest-node and an `average4` csv with the metadata header (RFC-007 acceptance). Follow
   [`testing/manual-checks.md`](testing/manual-checks.md) and record the result in its table. If Windographer doesn't
-  read the location, time step or time zone, take it to RFC-006.
+  read the location, time step or time zone, take it to RFC-006. Deferred from 0.9.0: the owner has imported csv files
+  into Windographer successfully before, but the current header (24 lines, or 28 for `average4`) has not been tested.
 
 ## Deferred features (from existing `Todo` notes)
 

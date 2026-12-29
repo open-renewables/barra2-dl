@@ -82,10 +82,10 @@ https://opus.nci.org.au/pages/viewpage.action?pageId=264241166
 
 ## Installation
 
-You need Python 3.12 or later and [Git](https://git-scm.com/). barra2-dl is not on PyPI yet, so install it from GitHub:
+You need Python 3.12 or later. Install barra2-dl from PyPI:
 
 ```bash
-pip install git+https://github.com/open-renewables/barra2-dl.git
+pip install barra2-dl
 ```
 
 Install it into a virtual environment rather than your system's Python:
@@ -103,7 +103,7 @@ python -m venv .venv
 source .venv/bin/activate
 
 # 3. Install
-pip install git+https://github.com/open-renewables/barra2-dl.git
+pip install barra2-dl
 ```
 
 ### Notebook GUI
