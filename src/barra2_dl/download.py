@@ -74,8 +74,9 @@ _MAX_RETRY_DELAY = 60
 # retries of a catalogue or version lookup: fewer than for a file, because without a connection every lookup waits
 _LOOKUP_RETRIES = 2
 
-# how far a cached point's requested location may differ from the request, in degrees: NCSS writes 3 decimals
-_POINT_TOLERANCE = 0.0005
+# how far a cached point's requested location may differ from the request, in degrees: half a step of the
+# 3 decimals NCSS writes, plus a margin for floating point when the request is exactly halfway (134.2145)
+_POINT_TOLERANCE = 0.00051
 _STATION_PATTERN = re.compile(r'GridPointRequestedAt\[(\d+(?:\.\d+)?)([NS])_(\d+(?:\.\d+)?)([EW])\]')
 
 
@@ -1159,7 +1160,7 @@ def _point_problem(holds: tuple[float, float], requested: tuple[float, float]) -
     lon_difference = abs((wrap[0] - wrap[1] + 180) % 360 - 180)
     if abs(holds[0] - requested[0]) <= _POINT_TOLERANCE and lon_difference <= _POINT_TOLERANCE:
         return None
-    return f'holds {holds[0]:.3f}, {holds[1]:.3f}; requested {requested[0]:.3f}, {requested[1]:.3f}'
+    return f'holds {holds[0]:.3f}, {holds[1]:.3f}; requested {requested[0]:.4f}, {requested[1]:.4f}'
 
 
 def _grid_problem(ds: xr.Dataset, box: dict[str, float], average4: bool) -> str | None:

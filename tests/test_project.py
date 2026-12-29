@@ -796,7 +796,7 @@ def test_plan_site_shows_a_cached_file_for_another_location(server: _Server, tmp
     (cached,) = (file for file in plan.files if file.problem)
     assert cached.filename == 'mast_AUS-11_1hr_tas_20230101_20230131.nc'
     assert not cached.cached
-    assert 'requested -23.650, 133.400' in str(cached.problem)
+    assert 'requested -23.6500, 133.4000' in str(cached.problem)
 
 
 def test_plan_site_rejects_an_invalid_site(tmp_path: Path) -> None:
