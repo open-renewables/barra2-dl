@@ -1,0 +1,13 @@
+/* The logo banner in README.md follows the visitor's OS theme, not the site's light/dark toggle, and its SVGs are
+   transparent. When the two differ, give the banner the background its colours were drawn for. */
+@media (prefers-color-scheme: light) {
+  [data-md-color-scheme="slate"] .md-typeset picture img[src*="/logo-light.svg"] {
+    background-color: #fff;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-md-color-scheme="default"] .md-typeset picture img[src*="/logo-light.svg"] {
+    background-color: #0d1117;
+  }
+}

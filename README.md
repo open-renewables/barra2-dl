@@ -1,12 +1,15 @@
-# barra2-dl
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/open-renewables/barra2-dl/main/docs/img/logo-dark.svg">
+  <img alt="barra2-dl: BARRA2 reanalysis downloader" src="https://raw.githubusercontent.com/open-renewables/barra2-dl/main/docs/img/logo-light.svg">
+</picture>
 
 [![Build Status](https://img.shields.io/github/actions/workflow/status/open-renewables/barra2-dl/main.yml?branch=main)](https://github.com/open-renewables/barra2-dl/actions/workflows/main.yml?query=branch%3Amain)
 [![Python Version](https://img.shields.io/python/required-version-toml?tomlFilePath=https%3A%2F%2Fraw.githubusercontent.com%2Fopen-renewables%2Fbarra2-dl%2Fmain%2Fpyproject.toml)](https://github.com/open-renewables/barra2-dl/blob/main/pyproject.toml)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
-A tool for downloading BARRA version 2 (BARRA2) atmospheric reanalysis data.
+# barra2-dl
 
-![The barra2-dl notebook GUI: a form on the left and a map of BARRA2 grid nodes on the right](https://raw.githubusercontent.com/open-renewables/barra2-dl/main/docs/img/gui-form-and-map.png)
+A tool for downloading BARRA version 2 (BARRA2) atmospheric reanalysis data.
 
 ## Background
 
